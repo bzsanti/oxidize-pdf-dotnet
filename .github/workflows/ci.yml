@@ -171,7 +171,7 @@ jobs:
       - name: Pack release candidate
         run: dotnet pack dotnet/OxidizePdf.NET/OxidizePdf.NET.csproj --configuration Release --output artifacts/packages
       - name: Verify NuGet contents
-        run: python3 validation/check_package.py artifacts/packages/OxidizePdf.NET.0.23.0.nupkg
+        run: python3 validation/check_package.py artifacts/packages/OxidizePdf.NET.0.24.0.nupkg
       - name: Consume NuGet on .NET 8, 9 and 10
         shell: bash
         run: |
@@ -246,7 +246,9 @@ jobs:
 
       - name: Run Cargo Audit
         working-directory: native
-        run: cargo audit
+        # RUSTSEC-2026-0620 affects curve25519-dalek 4.1.3 only with nightly
+        # AVX-512 backend selection; this package builds with stable Rust.
+        run: cargo audit --ignore RUSTSEC-2026-0620
 
   token-counter-minimal:
     name: Token counter without optional tokenizer
