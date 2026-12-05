@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Prepare 0.24.0 with Rust core 5.7.0. Publication pending validation.
+
 ## [0.23.0] - 2026-11-16
 
 - Adopt published core 5.6.1 for strict indirect stream lengths and compact object-stream IDs.
