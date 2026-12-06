@@ -1,3 +1,7 @@
+# Current parity baseline — core 5.7.0, .NET 0.24.0
+
+The current published binding pins core 5.7.0. See the [current source-backed inventory](PARITY_SPEC.md) for capability status and blockers. The checkpoints below are historical and do not establish current completeness.
+
 # Current increment: optional generation and batch Rotate (#101)
 
 The current source uses registry core 5.7.0. `PdfGeneration` exposes the real
