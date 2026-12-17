@@ -2,6 +2,23 @@
 
 The current published binding pins core 5.7.0. See the [current source-backed inventory](PARITY_SPEC.md) for capability status and blockers. The checkpoints below are historical and do not establish current completeness.
 
+# Current increment: bounded JBIG2 decode (#137)
+
+`PdfJbig2` exposes the core bounded decoder: `DecodeFile`/`DecodeEmbedded` (sync
+and async) with `PdfJbig2DecodeOptions` carrying the seven core budgets plus the
+bridge managed-result budget, typed `PdfJbig2Exception` with
+`PdfJbig2ErrorKind`/`PdfJbig2LimitKind` and the core detail fields, and owned
+`PdfJbig2Document` pages (bilevel packed rows, or palette/indices/coverage with
+native 8/16/32-bit precision). Inputs are snapshotted before scheduling; a null
+or oversized request fails before native work. Native fixtures build T.88
+segments in-test (no external fixture files, no C/C++ encoder): page ordering,
+bilevel/color preservation, every budget tripped with its `resource`/`limit`,
+invalid header typed without fallback, and the materialization guard. Parity
+surface is registered in `docs/parity-contract.json`. Python equivalent: #326,
+merged to develop after its 0.25.0 tag, so neither bridge has shipped it in a
+published package yet. Unsupported full-format inputs remain typed errors
+pending core #882; this is separate from PDF page extraction.
+
 # Current increment: optional generation and batch Rotate (#101)
 
 The current source uses registry core 5.7.0. `PdfGeneration` exposes the real

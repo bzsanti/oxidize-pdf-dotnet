@@ -279,6 +279,26 @@
     ],
     "PdfGeneratedDocument.Save": [
       "path"
+    ],
+    "PdfJbig2.DecodeFileAsync": [
+      "jbig2",
+      "options",
+      "ct"
+    ],
+    "PdfJbig2.DecodeEmbeddedAsync": [
+      "data",
+      "globals",
+      "options",
+      "ct"
+    ],
+    "PdfJbig2.DecodeFile": [
+      "jbig2",
+      "options"
+    ],
+    "PdfJbig2.DecodeEmbedded": [
+      "data",
+      "globals",
+      "options"
     ]
   },
   "properties": {
@@ -776,6 +796,33 @@
       "PoolHits",
       "RecordedPages",
       "ThreadUsage"
+    ],
+    "PdfJbig2Document": [
+      "Pages"
+    ],
+    "PdfJbig2Page": [
+      "Number",
+      "Width",
+      "Height",
+      "XResolution",
+      "YResolution",
+      "PixelsKind",
+      "Data",
+      "Palette",
+      "Indices",
+      "Coverage"
+    ],
+    "PdfJbig2PaletteColor": [
+      "ColorSpace",
+      "SampleBits",
+      "Samples"
+    ],
+    "PdfJbig2Exception": [
+      "Kind",
+      "Detail",
+      "LimitKind",
+      "Limit",
+      "Extension"
     ]
   },
   "defaults": {
@@ -939,6 +986,16 @@
     },
     "Pipeline.HybridChunkConfig": {
       "TokenCounter": "WordProxy"
+    },
+    "PdfJbig2DecodeOptions": {
+      "MaxInputBytes": 67108864,
+      "MaxAllocationBytes": 268435456,
+      "MaxOutputBytes": 268435456,
+      "MaxWork": 268435456,
+      "MaxSegments": 65536,
+      "MaxReferences": 1048576,
+      "MaxPages": 10000,
+      "MaxResultBytes": 268435456
     }
   },
   "behavior_tests": [
@@ -1079,6 +1136,13 @@
     "GenerationTests.ZeroRetentionBudgetStillWritesBufferedOutput",
     "GenerationAvailabilityTests.LoadedBinaryMatchesExpectedFeaturesAndFallback",
     "GenerationTests.ReusableOwnerSerializesConcurrentSavesAndDispose",
-    "GenerationTests.IoAndCallbackErrorsKeepTheirCategories"
+    "GenerationTests.IoAndCallbackErrorsKeepTheirCategories",
+    "Jbig2DecodeTests.StandalonePagesAreOwnedOrderedAndBilevel",
+    "Jbig2DecodeTests.EmbeddedColorPreservesTransparencyAndNativeIndices",
+    "Jbig2DecodeTests.EveryCoreBudgetTripsWithItsResourceAndLimit",
+    "Jbig2DecodeTests.InvalidFileHeaderIsTypedAndDoesNotFallBack",
+    "Jbig2DecodeTests.ResultMaterializationBudgetTripsAsAllocationFailure",
+    "Jbig2DecodeTests.ZeroResultBudgetIsRejectedBeforeNativeCall",
+    "Jbig2DecodeTests.NullInputsAreRejected"
   ]
 }

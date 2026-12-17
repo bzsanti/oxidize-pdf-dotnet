@@ -326,6 +326,8 @@ pub mod streams;
 
 pub mod named_images;
 
+pub mod jbig2;
+
 mod split_options;
 
 #[cfg(test)]
@@ -371,6 +373,22 @@ mod parity_550_boundary_tests {
             assert_eq!(length, 0);
             assert_eq!(
                 batch::oxidize_batch(b"x".as_ptr(), usize::MAX, None, None, &mut output),
+                9
+            );
+            assert!(output.is_null());
+            assert_eq!(
+                jbig2::oxidize_jbig2_decode(b"x".as_ptr(), 1, std::ptr::null(), &mut output),
+                1
+            );
+            assert!(output.is_null());
+            let jbig2_request = std::ffi::CString::new(r#"{"mode":"file"}"#).unwrap();
+            assert_eq!(
+                jbig2::oxidize_jbig2_decode(
+                    b"x".as_ptr(),
+                    usize::MAX,
+                    jbig2_request.as_ptr(),
+                    &mut output
+                ),
                 9
             );
             assert!(output.is_null());
