@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Prepare 0.24.0 with Rust core 5.7.0. Publication pending validation.
+- Prepare 0.25.0 with Rust core 5.9.0. Publication pending validation.
+
+## [0.24.0] - 2026-12-06
+
+- Update the Rust core from 5.6.1 to 5.7.0. Preserved the managed API and package target frameworks. Published to NuGet with native assets for eight RIDs.
 
 ## [0.23.0] - 2026-11-16
 

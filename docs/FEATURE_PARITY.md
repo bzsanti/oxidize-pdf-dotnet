@@ -21,7 +21,7 @@ pending core #882; this is separate from PDF page extraction.
 
 # Current increment: optional generation and batch Rotate (#101)
 
-The current source uses registry core 5.7.0. `PdfGeneration` exposes the real
+The current source uses registry core 5.9.0. `PdfGeneration` exposes the real
 page callback executor and atomic writer; default native builds include
 performance and Rayon. Serial-only and unavailable configurations are explicit.
 See [generation contracts](GENERATION.md). `PdfBatch` remains the separate core
