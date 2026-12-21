@@ -14,7 +14,7 @@ revives them.
 | FFI error classification | Demonstrated: `oxidize_fill_existing_form_json` maps core errors to `PermissionError`/`InvalidArgument`/`PdfParseError`; managed `PdfFormFillException.Kind` mirrors them (no wire values; unreachable members omitted); native inline tests + 14 managed real-FFI policy tests pass (22/22 fill suite) | platform CI |
 | Single/batch fill, fillable field kinds, invalid values | Demonstrated through the real FFI: text, checkbox and radio export state, combo and listbox `/V`, foreign hand-built form read-back, unencodable value rejected as `InvalidInput`, `/Opt` membership and `/MaxLen` pinned as documented non-enforcement (not an enforcement claim) | none |
 | Ownership, prefix, no-partial-output | Demonstrated: verbatim base prefix + `/Prev` chain, batch fail-closed with no leaked state, input arrays never mutated | none |
-| Parity gate, platform CI, quality/security review | Parity contract registers the callable, exception property and 15 #92 behavior tests; gate green locally | proportional QR, PR platform CI before integration |
+| Parity gate, platform CI, quality/security review | Parity contract registers the callable, exception property and 15 #92 behavior tests; gate green locally. Proportional QR complete: two independent Thermos reviews + both Kripteia analyses, 18 findings (all dispositioned), acta in `docs/evidence/issue-92-form-fill/review.md` | PR platform CI before integration |
 
 Earlier sections below are historical, superseded only where this section
 gives current evidence.
