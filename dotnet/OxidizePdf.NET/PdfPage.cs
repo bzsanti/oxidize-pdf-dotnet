@@ -2342,16 +2342,19 @@ public sealed class PdfPage : IDisposable
     /// <param name="height">Rectangle height; must be positive.</param>
     /// <param name="text">Visible text (/Contents).</param>
     /// <param name="font">Standard-14 font name (e.g. "Helvetica-Bold").</param>
-    /// <param name="fontSize">Font size in points; positive. Ignored when <paramref name="font"/> is null.</param>
+    /// <param name="fontSize">Font size in points; positive; null uses the native
+    /// default (12). Ignored when <paramref name="font"/> is null.</param>
     /// <param name="alignment">Quadding: 0 left, 1 center, 2 right.</param>
     /// <param name="richText">Optional /RC rich text string.</param>
     /// <param name="defaultStyle">Optional /DS default style string.</param>
     /// <param name="common">Common annotation options.</param>
-    /// <exception cref="ArgumentOutOfRangeException">Invalid rect, size or alignment.</exception>
-    /// <exception cref="PdfExtractionException">The native validator rejected the request.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> outside 0..2.</exception>
+    /// <exception cref="PdfExtractionException">The native validator rejected the
+    /// request (rect geometry, font name, size). Rect/size validation lives in the
+    /// native layer, so those failures surface here, not as CLR argument exceptions.</exception>
     public PdfPage AddFreeText(
         double x, double y, double width, double height, string text,
-        string? font = null, double fontSize = 12.0, int alignment = 0,
+        string? font = null, double? fontSize = null, int alignment = 0,
         string? richText = null, string? defaultStyle = null,
         PdfAnnotationOptions? common = null)
     {
@@ -2365,7 +2368,7 @@ public sealed class PdfPage : IDisposable
             ["font"] = font,
             ["alignment"] = alignment,
         };
-        if (font is not null) fields["font_size"] = fontSize;
+        if (font is not null && fontSize is { } size) fields["font_size"] = size;
         if (richText is not null) fields["rich_text"] = richText;
         if (defaultStyle is not null) fields["default_style"] = defaultStyle;
         AddAnnotation("free_text", new[] { x, y, width, height }, fields, common);
@@ -2550,7 +2553,7 @@ public sealed class PdfPage : IDisposable
     /// unchanged.
     /// </summary>
     public PdfPage AddAnnotationShape(
-        bool square,
+        PdfShapeKind kind,
         double x, double y, double width, double height,
         (double R, double G, double B)? interiorColor = null,
         double? cloudyBorderIntensity = null,
@@ -2562,7 +2565,7 @@ public sealed class PdfPage : IDisposable
             ["interior_color"] = interiorColor is { } i ? new[] { i.R, i.G, i.B } : null,
             ["cloudy"] = cloudyBorderIntensity,
         };
-        AddAnnotation(square ? "square" : "circle", new[] { x, y, width, height }, fields, common);
+        AddAnnotation(kind.ToWireName(), new[] { x, y, width, height }, fields, common);
         return this;
     }
 

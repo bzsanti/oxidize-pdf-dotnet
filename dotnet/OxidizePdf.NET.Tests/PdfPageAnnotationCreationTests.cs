@@ -1,6 +1,7 @@
 using System.Text;
 using OxidizePdf.NET;
 using OxidizePdf.NET.Models;
+using OxidizePdf.NET.Tests.TestHelpers;
 
 namespace OxidizePdf.NET.Tests;
 
@@ -23,11 +24,9 @@ public class PdfPageAnnotationCreationTests
         return doc.SaveToBytes();
     }
 
-    private static string Text(byte[] pdf) => Encoding.Latin1.GetString(pdf);
+    private static string Text(byte[] pdf) => ContentStreamHelper.ToLatin1(pdf);
 
-    /// <summary>Collapse writer line wrapping so assertions target values, not spacing.</summary>
-    private static string Norm(byte[] pdf) =>
-        string.Join(' ', Encoding.Latin1.GetString(pdf).Split((char[])[' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
+    private static string Norm(byte[] pdf) => ContentStreamHelper.Norm(pdf);
 
     // ── G1: FreeText ────────────────────────────────────────────────────────────
 
@@ -192,9 +191,8 @@ public class PdfPageAnnotationCreationTests
         Assert.Throws<ArgumentNullException>(() => page.AddFileAttachment(0, 0, 10, 10, "n", null!));
 
         // Documented behavior (core #774 scope): core validates MIME names
-        // against NUL but stores file names as ordinary literals, so a NUL in
-        // the name is accepted and written escaped inside (name) — the bridge
-        // fabricates no extra rejection.
+        // against NUL but stores file names as ordinary literals; the bridge
+        // fabricates no extra rejection beyond the empty-name guard.
         page.AddFileAttachment(0, 0, 10, 10, "a\u0000b", new byte[] { 1 });
         using var doc = new PdfDocument();
         doc.AddPage(page);
@@ -298,9 +296,9 @@ public class PdfPageAnnotationCreationTests
     {
         var pdf = Save(page =>
         {
-            page.AddAnnotationShape(square: true, 0, 0, 30, 30,
+            page.AddAnnotationShape(PdfShapeKind.Square, 0, 0, 30, 30,
                 interiorColor: (1, 0, 0), cloudyBorderIntensity: 1.5);
-            page.AddAnnotationShape(square: false, 40, 40, 30, 30,
+            page.AddAnnotationShape(PdfShapeKind.Circle, 40, 40, 30, 30,
                 common: new PdfAnnotationOptions { Border = new PdfAnnotationBorder { Width = 3 } });
         });
         var text = Text(pdf);

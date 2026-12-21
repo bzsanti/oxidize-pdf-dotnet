@@ -6,17 +6,19 @@
 //! expose (FreeText, Ink, Polygon, Polyline, FileAttachment, Popup, arbitrary
 //! QuadPoints markup incl. Squiggly, Line endings, Square/Circle border
 //! effects) plus the common `Annotation` options (contents/subject/name/color/
-//! border/flags/opacity).
+//! border/flags). Opacity (`/CA`) is accepted for polygon/polyline only, the
+//! kinds whose core builders support it; other kinds reject it.
 //!
 //! Complex inputs cross the boundary as JSON (serde), mirroring `forms.rs`.
 //! Attachment payloads are base64. Embedded actions and attachment content are
 //! stored only: this module never executes, renders or launches anything.
 //!
 //! Failure classification (C-ABI codes, see `lib.rs`): `NullPointer`,
-//! `InvalidUtf8`, `SerializationError` (malformed JSON), `InvalidArgument`
-//! (unknown kind, missing/invalid per-kind fields, base64 failure, geometry
-//! rejected by the core validators). A rejected request has no side effect —
-//! nothing is appended to the page.
+//! `InvalidUtf8`, `SerializationError` (malformed JSON, unknown enumeration
+//! tokens, numeric literals serde_json cannot represent as finite `f64`),
+//! `InvalidArgument` (unknown kind, missing/invalid per-kind fields, base64
+//! failure, geometry rejected by the core validators). A rejected request has
+//! no side effect — nothing is appended to the page.
 
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int};
@@ -27,7 +29,7 @@ use oxidize_pdf::annotations::{
     FileAttachmentAnnotation, FileAttachmentIcon, FreeTextAnnotation, InkAnnotation,
     LineAnnotation, LineEndingStyle, MarkupAnnotation, MarkupType, PolygonAnnotation,
     PolygonBorderStyle, PolygonBorderStyleType, PolylineAnnotation, PolylineLineEndingStyle,
-    PopupAnnotation, PopupFlags, QuadPoints, SquareAnnotation,
+    PopupAnnotation, QuadPoints, SquareAnnotation,
 };
 use oxidize_pdf::objects::ObjectId;
 use oxidize_pdf::text::Font;
@@ -69,18 +71,55 @@ struct CommonJson {
 struct BorderJson {
     #[serde(default = "default_border_width")]
     width: f64,
-    /// solid | dashed | beveled | inset | underline
+    /// Wire vocabulary; unknown tokens are a `SerializationError` at parse.
     #[serde(default = "default_border_style")]
-    style: String,
+    style: BorderWire,
     #[serde(default)]
     dash_pattern: Option<Vec<f64>>,
+}
+
+/// One wire table per vocabulary (QR #98 finding 3): `rename_all` emits the
+/// exact snake_case tokens the previous hand-written tables matched.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum BorderWire {
+    Solid,
+    Dashed,
+    Beveled,
+    Inset,
+    Underline,
+}
+
+#[derive(Deserialize, Copy, Clone)]
+#[serde(rename_all = "snake_case")]
+enum EndingWire {
+    None,
+    Square,
+    Circle,
+    Diamond,
+    OpenArrow,
+    ClosedArrow,
+    Butt,
+    ROpenArrow,
+    RClosedArrow,
+    Slash,
+}
+
+#[derive(Deserialize, Copy, Clone)]
+#[serde(rename_all = "snake_case")]
+enum IconWire {
+    Graph,
+    Paperclip,
+    #[serde(rename = "pushpin")]
+    PushPin,
+    Tag,
 }
 
 fn default_border_width() -> f64 {
     1.0
 }
-fn default_border_style() -> String {
-    "solid".to_string()
+fn default_border_style() -> BorderWire {
+    BorderWire::Solid
 }
 
 /// ISO 32000-1 Table 165 flag bits carried as explicit booleans.
@@ -144,11 +183,10 @@ struct AddAnnotationJson {
     start: Option<PointArray>,
     #[serde(default)]
     end: Option<PointArray>,
-    /// 10-name line-ending vocabulary (`none`..`slash`), start and end.
     #[serde(default)]
-    start_ending: Option<String>,
+    start_ending: Option<EndingWire>,
     #[serde(default)]
-    end_ending: Option<String>,
+    end_ending: Option<EndingWire>,
     #[serde(default)]
     interior_color: Option<RgbArray>,
     #[serde(default)]
@@ -163,9 +201,8 @@ struct AddAnnotationJson {
     payload_base64: Option<String>,
     #[serde(default)]
     mime_type: Option<String>,
-    /// graph | paperclip | pushpin | tag
     #[serde(default)]
-    icon: Option<String>,
+    icon: Option<IconWire>,
 
     // popup
     #[serde(default)]
@@ -187,6 +224,17 @@ struct AddAnnotationJson {
     cloudy: Option<f64>,
 }
 
+// ── Limits ───────────────────────────────────────────────────────────────────
+
+/// Ink strokes per annotation, mirroring the incremental ink editor.
+const MAX_INK_STROKES: usize = 4096;
+/// Points per ink stroke (matches the incremental ink editor).
+const MAX_STROKE_POINTS: usize = 1_000_000;
+/// Quad numbers per markup annotation (1024 quads).
+const MAX_QUAD_NUMBERS: usize = 8 * 1024;
+/// Vertices per polygon/polyline, symmetric with the stroke/quad caps.
+const MAX_VERTICES: usize = 65_536;
+
 // ── Mapping helpers ───────────────────────────────────────────────────────────
 
 fn bad_request(message: impl Into<String>) -> c_int {
@@ -198,71 +246,72 @@ fn rgb(color: &RgbArray) -> Color {
     Color::rgb(color[0], color[1], color[2])
 }
 
-fn all_finite<'a>(values: impl IntoIterator<Item = &'a f64>) -> bool {
-    values.into_iter().all(|v| v.is_finite())
-}
-
-fn border_style_type(name: &str) -> Option<BorderStyleType> {
-    match name {
-        "solid" => Some(BorderStyleType::Solid),
-        "dashed" => Some(BorderStyleType::Dashed),
-        "beveled" => Some(BorderStyleType::Beveled),
-        "inset" => Some(BorderStyleType::Inset),
-        "underline" => Some(BorderStyleType::Underline),
-        _ => None,
+impl From<BorderWire> for BorderStyleType {
+    fn from(w: BorderWire) -> Self {
+        match w {
+            BorderWire::Solid => BorderStyleType::Solid,
+            BorderWire::Dashed => BorderStyleType::Dashed,
+            BorderWire::Beveled => BorderStyleType::Beveled,
+            BorderWire::Inset => BorderStyleType::Inset,
+            BorderWire::Underline => BorderStyleType::Underline,
+        }
     }
 }
 
-fn polygon_border_style(name: &str) -> Option<PolygonBorderStyleType> {
-    match name {
-        "solid" => Some(PolygonBorderStyleType::Solid),
-        "dashed" => Some(PolygonBorderStyleType::Dashed),
-        "beveled" => Some(PolygonBorderStyleType::Beveled),
-        "inset" => Some(PolygonBorderStyleType::Inset),
-        "underline" => Some(PolygonBorderStyleType::Underline),
-        _ => None,
+impl From<BorderWire> for PolygonBorderStyleType {
+    fn from(w: BorderWire) -> Self {
+        match w {
+            BorderWire::Solid => PolygonBorderStyleType::Solid,
+            BorderWire::Dashed => PolygonBorderStyleType::Dashed,
+            BorderWire::Beveled => PolygonBorderStyleType::Beveled,
+            BorderWire::Inset => PolygonBorderStyleType::Inset,
+            BorderWire::Underline => PolygonBorderStyleType::Underline,
+        }
     }
 }
 
-fn line_ending(name: &str) -> Option<LineEndingStyle> {
-    match name {
-        "none" => Some(LineEndingStyle::None),
-        "square" => Some(LineEndingStyle::Square),
-        "circle" => Some(LineEndingStyle::Circle),
-        "diamond" => Some(LineEndingStyle::Diamond),
-        "open_arrow" => Some(LineEndingStyle::OpenArrow),
-        "closed_arrow" => Some(LineEndingStyle::ClosedArrow),
-        "butt" => Some(LineEndingStyle::Butt),
-        "r_open_arrow" => Some(LineEndingStyle::ROpenArrow),
-        "r_closed_arrow" => Some(LineEndingStyle::RClosedArrow),
-        "slash" => Some(LineEndingStyle::Slash),
-        _ => None,
+impl From<EndingWire> for LineEndingStyle {
+    fn from(w: EndingWire) -> Self {
+        match w {
+            EndingWire::None => LineEndingStyle::None,
+            EndingWire::Square => LineEndingStyle::Square,
+            EndingWire::Circle => LineEndingStyle::Circle,
+            EndingWire::Diamond => LineEndingStyle::Diamond,
+            EndingWire::OpenArrow => LineEndingStyle::OpenArrow,
+            EndingWire::ClosedArrow => LineEndingStyle::ClosedArrow,
+            EndingWire::Butt => LineEndingStyle::Butt,
+            EndingWire::ROpenArrow => LineEndingStyle::ROpenArrow,
+            EndingWire::RClosedArrow => LineEndingStyle::RClosedArrow,
+            EndingWire::Slash => LineEndingStyle::Slash,
+        }
     }
 }
 
-fn polyline_ending(name: &str) -> Option<PolylineLineEndingStyle> {
-    match name {
-        "none" => Some(PolylineLineEndingStyle::None),
-        "square" => Some(PolylineLineEndingStyle::Square),
-        "circle" => Some(PolylineLineEndingStyle::Circle),
-        "diamond" => Some(PolylineLineEndingStyle::Diamond),
-        "open_arrow" => Some(PolylineLineEndingStyle::OpenArrow),
-        "closed_arrow" => Some(PolylineLineEndingStyle::ClosedArrow),
-        "butt" => Some(PolylineLineEndingStyle::Butt),
-        "r_open_arrow" => Some(PolylineLineEndingStyle::ROpenArrow),
-        "r_closed_arrow" => Some(PolylineLineEndingStyle::RClosedArrow),
-        "slash" => Some(PolylineLineEndingStyle::Slash),
-        _ => None,
+impl From<EndingWire> for PolylineLineEndingStyle {
+    fn from(w: EndingWire) -> Self {
+        match w {
+            EndingWire::None => PolylineLineEndingStyle::None,
+            EndingWire::Square => PolylineLineEndingStyle::Square,
+            EndingWire::Circle => PolylineLineEndingStyle::Circle,
+            EndingWire::Diamond => PolylineLineEndingStyle::Diamond,
+            EndingWire::OpenArrow => PolylineLineEndingStyle::OpenArrow,
+            EndingWire::ClosedArrow => PolylineLineEndingStyle::ClosedArrow,
+            EndingWire::Butt => PolylineLineEndingStyle::Butt,
+            EndingWire::ROpenArrow => PolylineLineEndingStyle::ROpenArrow,
+            EndingWire::RClosedArrow => PolylineLineEndingStyle::RClosedArrow,
+            EndingWire::Slash => PolylineLineEndingStyle::Slash,
+        }
     }
 }
 
-fn file_icon(name: &str) -> Option<FileAttachmentIcon> {
-    match name {
-        "graph" => Some(FileAttachmentIcon::Graph),
-        "paperclip" => Some(FileAttachmentIcon::Paperclip),
-        "pushpin" => Some(FileAttachmentIcon::PushPin),
-        "tag" => Some(FileAttachmentIcon::Tag),
-        _ => None,
+impl From<IconWire> for FileAttachmentIcon {
+    fn from(w: IconWire) -> Self {
+        match w {
+            IconWire::Graph => FileAttachmentIcon::Graph,
+            IconWire::Paperclip => FileAttachmentIcon::Paperclip,
+            IconWire::PushPin => FileAttachmentIcon::PushPin,
+            IconWire::Tag => FileAttachmentIcon::Tag,
+        }
     }
 }
 
@@ -292,282 +341,312 @@ fn points(list: &[PointArray]) -> Vec<oxidize_pdf::Point> {
         .collect()
 }
 
-fn opacity_of(common: &Option<CommonJson>) -> Result<Option<f64>, String> {
+fn opacity_for(kind: &str, common: &Option<CommonJson>) -> Result<Option<f64>, String> {
     match common.as_ref().and_then(|c| c.opacity) {
-        Some(op) if !op.is_finite() || !(0.0..=1.0).contains(&op) => {
-            Err("opacity must be finite and within 0.0..=1.0".to_string())
-        }
+        None => Ok(None),
+        Some(v) if !(0.0..=1.0).contains(&v) => Err("opacity must be within 0.0..=1.0".to_string()),
+        // QR #98: /CA exists only on the polygon builders (the base core
+        // Annotation has no opacity field); other kinds reject instead of
+        // accepting a silent no-op.
+        Some(_) if !matches!(kind, "polygon" | "polyline") => Err(format!(
+            "opacity is only supported for polygon/polyline (kind {kind:?})"
+        )),
+        Some(v) => Ok(Some(v)),
+    }
+}
+
+fn rect_of(dto: &AddAnnotationJson) -> Result<oxidize_pdf::Rectangle, String> {
+    let r = dto
+        .rect
+        .ok_or_else(|| "rect is required for this annotation kind".to_string())?;
+    // serde_json guarantees finite components (non-finite literals are a
+    // `SerializationError` at parse); only the range needs checking here.
+    if r[2] <= 0.0 || r[3] <= 0.0 {
+        return Err("rect must have positive width and height".to_string());
+    }
+    Ok(oxidize_pdf::Rectangle::new(
+        oxidize_pdf::Point::new(r[0], r[1]),
+        oxidize_pdf::Point::new(r[0] + r[2], r[1] + r[3]),
+    ))
+}
+
+fn polygon_border(b: &BorderJson) -> PolygonBorderStyle {
+    PolygonBorderStyle {
+        width: b.width,
+        style: b.style.into(),
+        dash_pattern: b.dash_pattern.clone(),
+    }
+}
+
+fn line_width_of(dto: &AddAnnotationJson) -> Result<Option<f64>, String> {
+    match dto.line_width {
+        Some(w) if w < 0.0 => Err("line_width must be non-negative".to_string()),
         other => Ok(other),
     }
 }
 
-// ── Construction ──────────────────────────────────────────────────────────────
+// ── Per-kind builders ─────────────────────────────────────────────────────────
+//
+// Kind-local fields only; contents/subject/name/color/flags are applied once
+// centrally (single home per option). Border is applied centrally except for
+// polygon/polyline, whose kind-local /BS is written by their builders.
 
-fn build_annotation(dto: &AddAnnotationJson) -> Result<Annotation, String> {
-    let rect_of = || -> Result<oxidize_pdf::Rectangle, String> {
-        let r = dto
-            .rect
-            .ok_or_else(|| "rect is required for this annotation kind".to_string())?;
-        if !all_finite(r.iter()) || r[2] <= 0.0 || r[3] <= 0.0 {
-            return Err("rect must be finite with positive width and height".to_string());
+fn build_free_text(
+    dto: &AddAnnotationJson,
+    common: &Option<CommonJson>,
+) -> Result<Annotation, String> {
+    let rect = rect_of(dto)?;
+    let text = dto
+        .text
+        .as_deref()
+        .ok_or_else(|| "free_text requires text".to_string())?;
+    let mut ft = FreeTextAnnotation::new(rect, text);
+    if let Some(name) = &dto.font {
+        let font = standard_font(name)
+            .ok_or_else(|| format!("font must be a Standard-14 name, got {name:?}"))?;
+        if dto.font_size.is_some_and(|size| size <= 0.0) {
+            return Err("font_size must be positive".to_string());
         }
-        Ok(oxidize_pdf::Rectangle::new(
-            oxidize_pdf::Point::new(r[0], r[1]),
-            oxidize_pdf::Point::new(r[0] + r[2], r[1] + r[3]),
-        ))
-    };
-    let common = dto.common.clone();
-    // polygon/polyline carry a polygon-local /BS; applying the base border too
-    // would double the key, so the common border routes to their own setter.
-    let consumes_border = matches!(dto.kind.as_str(), "polygon" | "polyline");
+        // For FreeText the common color drives both the /DA text color and
+        // the base /C border color applied centrally.
+        let color = common
+            .as_ref()
+            .and_then(|c| c.color.as_ref())
+            .map(rgb)
+            .unwrap_or_else(|| Color::rgb(0.0, 0.0, 0.0));
+        ft = ft.with_font(font, dto.font_size.unwrap_or(12.0), color);
+    }
+    if let Some(q) = dto.alignment {
+        ft = ft.with_justification(q);
+    }
+    // rich_text / default_style are public fields without builders.
+    ft.rich_text = dto.rich_text.clone();
+    ft.default_style = dto.default_style.clone();
+    Ok(ft.to_annotation())
+}
 
-    let annotation: Annotation = match dto.kind.as_str() {
-        "free_text" => {
-            let rect = rect_of()?;
-            let text = dto
-                .text
-                .as_deref()
-                .ok_or_else(|| "free_text requires text".to_string())?;
-            let mut ft = FreeTextAnnotation::new(rect, text);
-            if let Some(name) = &dto.font {
-                let font = standard_font(name)
-                    .ok_or_else(|| format!("font must be a Standard-14 name, got {name:?}"))?;
-                let size = dto.font_size.unwrap_or(12.0);
-                if !size.is_finite() || size <= 0.0 {
-                    return Err("font_size must be finite and positive".to_string());
-                }
-                let color = common
-                    .as_ref()
-                    .and_then(|c| c.color.as_ref())
-                    .map(rgb)
-                    .unwrap_or_else(|| Color::rgb(0.0, 0.0, 0.0));
-                ft = ft.with_font(font, size, color);
-            }
-            if let Some(q) = dto.alignment {
-                ft = ft.with_justification(q);
-            }
-            // rich_text / default_style are public fields without builders.
-            ft.rich_text = dto.rich_text.clone();
-            ft.default_style = dto.default_style.clone();
-            ft.to_annotation()
+fn build_ink(dto: &AddAnnotationJson) -> Result<Annotation, String> {
+    let strokes = dto
+        .strokes
+        .as_ref()
+        .ok_or_else(|| "ink requires strokes".to_string())?;
+    if strokes.is_empty() {
+        return Err(format!("ink requires 1..={MAX_INK_STROKES} strokes"));
+    }
+    if strokes.len() > MAX_INK_STROKES {
+        return Err(format!("ink exceeds the {MAX_INK_STROKES}-stroke limit"));
+    }
+    for stroke in strokes {
+        if stroke.is_empty() {
+            return Err("ink strokes must not be empty".to_string());
         }
-        "ink" => {
-            let strokes = dto
-                .strokes
-                .as_ref()
-                .ok_or_else(|| "ink requires strokes".to_string())?;
-            if strokes.is_empty() || strokes.len() > 4096 {
-                return Err("ink needs 1..=4096 strokes".to_string());
-            }
-            for stroke in strokes {
-                if stroke.is_empty()
-                    || stroke.len() > 1_000_000
-                    || !stroke.iter().all(|p| all_finite(p.iter()))
-                {
-                    return Err("each ink stroke needs finite points".to_string());
-                }
-            }
-            let mut ink = InkAnnotation::new();
-            for stroke in strokes {
-                ink = ink.add_stroke(points(stroke));
-            }
-            ink.to_annotation()
+        if stroke.len() > MAX_STROKE_POINTS {
+            return Err(format!(
+                "an ink stroke exceeds the {MAX_STROKE_POINTS}-point limit"
+            ));
         }
+    }
+    let mut ink = InkAnnotation::new();
+    for stroke in strokes {
+        ink = ink.add_stroke(points(stroke));
+    }
+    Ok(ink.to_annotation())
+}
+
+fn build_polygonish(
+    dto: &AddAnnotationJson,
+    kind: &str,
+    common: &Option<CommonJson>,
+    opacity: Option<f64>,
+) -> Result<Annotation, String> {
+    let vertices = dto
+        .vertices
+        .as_ref()
+        .ok_or_else(|| format!("{kind} requires vertices"))?;
+    if vertices.is_empty() || vertices.len() > MAX_VERTICES {
+        return Err(format!("vertices must be 1..={MAX_VERTICES} for {kind}"));
+    }
+    let width = line_width_of(dto)?;
+    let border = common.as_ref().and_then(|c| c.border.as_ref());
+    let annotation = match kind {
         "polygon" => {
-            let vertices = dto
-                .vertices
-                .as_ref()
-                .ok_or_else(|| "polygon requires vertices".to_string())?;
             let mut poly = PolygonAnnotation::new(points(vertices));
-            if let Some(c) = common.as_ref().and_then(|c| c.color.as_ref()) {
-                poly = poly.with_line_color(Some(rgb(c)));
-            }
             if let Some(f) = &dto.fill_color {
                 poly = poly.with_fill_color(Some(rgb(f)));
             }
-            if let Some(w) = dto.line_width {
-                if !w.is_finite() || w < 0.0 {
-                    return Err("line_width must be finite and non-negative".to_string());
-                }
+            if let Some(w) = width {
                 poly = poly.with_line_width(w);
             }
-            if let Some(op) = opacity_of(&common)? {
+            if let Some(op) = opacity {
                 poly = poly.with_opacity(op);
             }
-            if let Some(b) = common.as_ref().and_then(|c| c.border.as_ref()) {
-                poly = poly.with_border_style(polygon_border(b)?);
+            if let Some(b) = border {
+                poly = poly.with_border_style(polygon_border(b));
             }
             poly.to_annotation()
                 .map_err(|e| format!("polygon rejected: {e}"))?
         }
-        "polyline" => {
-            let vertices = dto
-                .vertices
-                .as_ref()
-                .ok_or_else(|| "polyline requires vertices".to_string())?;
+        _ => {
             let mut line = PolylineAnnotation::new(points(vertices));
-            if let Some(c) = common.as_ref().and_then(|c| c.color.as_ref()) {
-                line = line.with_line_color(Some(rgb(c)));
-            }
             if let Some(i) = &dto.interior_color {
                 line = line.with_interior_color(Some(rgb(i)));
             }
-            if let Some(w) = dto.line_width {
-                if !w.is_finite() || w < 0.0 {
-                    return Err("line_width must be finite and non-negative".to_string());
-                }
+            if let Some(w) = width {
                 line = line.with_line_width(w);
             }
-            if let Some(op) = opacity_of(&common)? {
+            if let Some(op) = opacity {
                 line = line.with_opacity(op);
             }
-            if let Some(b) = common.as_ref().and_then(|c| c.border.as_ref()) {
-                line = line.with_border_style(polygon_border(b)?);
+            if let Some(b) = border {
+                line = line.with_border_style(polygon_border(b));
             }
-            if let (Some(start), Some(end)) = (&dto.start_ending, &dto.end_ending) {
-                line = line.with_endings(
-                    polyline_ending(start)
-                        .ok_or_else(|| format!("unknown start_ending {start:?}"))?,
-                    polyline_ending(end).ok_or_else(|| format!("unknown end_ending {end:?}"))?,
-                );
+            if let (Some(start), Some(end)) = (dto.start_ending, dto.end_ending) {
+                line = line.with_endings(start.into(), end.into());
             }
             line.to_annotation()
                 .map_err(|e| format!("polyline rejected: {e}"))?
         }
-        "file_attachment" => {
-            let rect = rect_of()?;
-            let file_name = dto
-                .file_name
-                .as_deref()
-                .ok_or_else(|| "file_attachment requires file_name".to_string())?;
-            let payload = dto
-                .payload_base64
-                .as_deref()
-                .ok_or_else(|| "file_attachment requires payload_base64".to_string())?;
-            let bytes = STANDARD
-                .decode(payload)
-                .map_err(|e| format!("payload_base64 is not valid base64: {e}"))?;
-            let mut fa = FileAttachmentAnnotation::new(rect, file_name.to_string(), bytes);
-            if let Some(m) = &dto.mime_type {
-                fa = fa.with_mime_type(m.clone());
+    };
+    Ok(annotation)
+}
+
+fn build_file_attachment(dto: &AddAnnotationJson) -> Result<Annotation, String> {
+    let rect = rect_of(dto)?;
+    let file_name = dto
+        .file_name
+        .as_deref()
+        .ok_or_else(|| "file_attachment requires file_name".to_string())?;
+    if file_name.is_empty() {
+        return Err("file_name must not be empty".to_string());
+    }
+    if dto.mime_type.as_deref().is_some_and(|m| m.contains('\0')) {
+        return Err("mime_type must not contain NUL".to_string());
+    }
+    let payload = dto
+        .payload_base64
+        .as_deref()
+        .ok_or_else(|| "file_attachment requires payload_base64".to_string())?;
+    let bytes = STANDARD
+        .decode(payload)
+        .map_err(|e| format!("payload_base64 is not valid base64: {e}"))?;
+    let mut fa = FileAttachmentAnnotation::new(rect, file_name.to_string(), bytes);
+    if let Some(m) = &dto.mime_type {
+        fa = fa.with_mime_type(m.clone());
+    }
+    if let Some(icon) = dto.icon {
+        fa = fa.with_icon(icon.into());
+    }
+    Ok(fa.to_annotation())
+}
+
+fn build_popup(dto: &AddAnnotationJson) -> Result<Annotation, String> {
+    let rect = rect_of(dto)?;
+    let parent = dto
+        .parent_object
+        .ok_or_else(|| "popup requires parent_object".to_string())?;
+    let popup = PopupAnnotation::new(rect)
+        .with_parent(ObjectId::new(parent, dto.parent_generation.unwrap_or(0)))
+        .with_open(dto.open.unwrap_or(false));
+    // QR #98: the popup-local /F carries only the 2-bit NoZoom/NoRotate
+    // projection and shadows the base /F during serialization, so color and
+    // flags must NOT be routed through the popup builder; the central pass
+    // writes the complete flag set on the base annotation.
+    popup
+        .to_annotation()
+        .map_err(|e| format!("popup rejected: {e}"))
+}
+
+fn build_markup(dto: &AddAnnotationJson, kind: &str) -> Result<Annotation, String> {
+    let rect = rect_of(dto)?;
+    let markup_type = match kind {
+        "highlight" => MarkupType::Highlight,
+        "underline" => MarkupType::Underline,
+        "strikeout" => MarkupType::StrikeOut,
+        _ => MarkupType::Squiggly,
+    };
+    let quads = match &dto.quads {
+        Some(values) => {
+            if values.is_empty() {
+                return Err("quads must contain at least one 8-number quad".to_string());
             }
-            if let Some(i) = &dto.icon {
-                fa = fa.with_icon(file_icon(i).ok_or_else(|| format!("unknown icon {i:?}"))?);
+            if values.len() % 8 != 0 {
+                return Err("quads must carry exactly 8 numbers per quad".to_string());
             }
-            fa.to_annotation()
+            if values.len() > MAX_QUAD_NUMBERS {
+                return Err(format!("quads exceed the {MAX_QUAD_NUMBERS}-number limit"));
+            }
+            QuadPoints {
+                points: values.clone(),
+            }
         }
-        "popup" => {
-            let rect = rect_of()?;
-            let parent = dto
-                .parent_object
-                .ok_or_else(|| "popup requires parent_object".to_string())?;
-            let mut popup = PopupAnnotation::new(rect)
-                .with_parent(ObjectId::new(parent, dto.parent_generation.unwrap_or(0)))
-                .with_open(dto.open.unwrap_or(false));
-            if let Some(c) = common.as_ref().and_then(|c| c.color.as_ref()) {
-                popup = popup.with_color(Some(rgb(c)));
-            }
-            if let Some(f) = common.as_ref().and_then(|c| c.flags.as_ref()) {
-                popup = popup.with_flags(PopupFlags {
-                    no_rotate: f.no_rotate,
-                    no_zoom: f.no_zoom,
-                });
-            }
-            // The &self + Result shape is the core contract (siblings consume
-            // self); today it never errors, but the boundary propagates it.
-            popup
-                .to_annotation()
-                .map_err(|e| format!("popup rejected: {e}"))?
-        }
-        kind @ ("highlight" | "underline" | "strikeout" | "squiggly") => {
-            let rect = rect_of()?;
-            let markup_type = match kind {
-                "highlight" => MarkupType::Highlight,
-                "underline" => MarkupType::Underline,
-                "strikeout" => MarkupType::StrikeOut,
-                _ => MarkupType::Squiggly,
-            };
-            let quads = match &dto.quads {
-                Some(values) => {
-                    if values.is_empty()
-                        || values.len() % 8 != 0
-                        || values.len() > 8 * 1024
-                        || !all_finite(values.iter())
-                    {
-                        return Err(
-                            "quads must be a non-empty multiple of 8 finite numbers".to_string()
-                        );
-                    }
-                    QuadPoints {
-                        points: values.clone(),
-                    }
-                }
-                None => QuadPoints::from_rect(&rect),
-            };
-            let mut m = MarkupAnnotation::new(markup_type, rect, quads);
-            if let Some(c) = common.as_ref().and_then(|c| c.color.as_ref()) {
-                m = m.with_color(rgb(c));
-            }
-            if let Some(a) = &dto.author {
-                m = m.with_author(a.clone());
-            }
-            if let Some(s) = common.as_ref().and_then(|c| c.subject.as_ref()) {
-                m = m.with_subject(s.clone());
-            }
-            if let Some(ct) = common.as_ref().and_then(|c| c.contents.as_ref()) {
-                m = m.with_contents(ct.clone());
-            }
-            m.to_annotation()
-        }
-        "line" => {
-            let s = dto
-                .start
-                .filter(|p| all_finite(p.iter()))
-                .ok_or_else(|| "line requires finite start [x, y]".to_string())?;
-            let e = dto
-                .end
-                .filter(|p| all_finite(p.iter()))
-                .ok_or_else(|| "line requires finite end [x, y]".to_string())?;
-            let mut line = LineAnnotation::new(
-                oxidize_pdf::Point::new(s[0], s[1]),
-                oxidize_pdf::Point::new(e[0], e[1]),
-            );
-            if let (Some(start), Some(end)) = (&dto.start_ending, &dto.end_ending) {
-                line = line.with_endings(
-                    line_ending(start).ok_or_else(|| format!("unknown start_ending {start:?}"))?,
-                    line_ending(end).ok_or_else(|| format!("unknown end_ending {end:?}"))?,
-                );
-            }
+        None => QuadPoints::from_rect(&rect),
+    };
+    let mut m = MarkupAnnotation::new(markup_type, rect, quads);
+    if let Some(a) = &dto.author {
+        m = m.with_author(a.clone());
+    }
+    Ok(m.to_annotation())
+}
+
+fn build_line(dto: &AddAnnotationJson) -> Result<Annotation, String> {
+    let s = dto
+        .start
+        .ok_or_else(|| "line requires start [x, y]".to_string())?;
+    let e = dto
+        .end
+        .ok_or_else(|| "line requires end [x, y]".to_string())?;
+    let mut line = LineAnnotation::new(
+        oxidize_pdf::Point::new(s[0], s[1]),
+        oxidize_pdf::Point::new(e[0], e[1]),
+    );
+    if let (Some(start), Some(end)) = (dto.start_ending, dto.end_ending) {
+        line = line.with_endings(start.into(), end.into());
+    }
+    if let Some(i) = &dto.interior_color {
+        line = line.with_interior_color(rgb(i));
+    }
+    Ok(line.to_annotation())
+}
+
+fn build_shape(dto: &AddAnnotationJson, kind: &str) -> Result<Annotation, String> {
+    let rect = rect_of(dto)?;
+    let annotation = match kind {
+        "square" => {
+            let mut s = SquareAnnotation::new(rect);
             if let Some(i) = &dto.interior_color {
-                line = line.with_interior_color(rgb(i));
+                s = s.with_interior_color(rgb(i));
             }
-            line.to_annotation()
-        }
-        kind @ ("square" | "circle") => {
-            let rect = rect_of()?;
-            match kind {
-                "square" => {
-                    let mut s = SquareAnnotation::new(rect);
-                    if let Some(i) = &dto.interior_color {
-                        s = s.with_interior_color(rgb(i));
-                    }
-                    if let Some(c) = dto.cloudy {
-                        s = s.with_cloudy_border(c);
-                    }
-                    s.to_annotation()
-                }
-                _ => {
-                    let mut c = CircleAnnotation::new(rect);
-                    if let Some(i) = &dto.interior_color {
-                        c = c.with_interior_color(rgb(i));
-                    }
-                    if let Some(cl) = dto.cloudy {
-                        c = c.with_cloudy_border(cl);
-                    }
-                    c.to_annotation()
-                }
+            if let Some(c) = dto.cloudy {
+                s = s.with_cloudy_border(c);
             }
+            s.to_annotation()
         }
+        _ => {
+            let mut c = CircleAnnotation::new(rect);
+            if let Some(i) = &dto.interior_color {
+                c = c.with_interior_color(rgb(i));
+            }
+            if let Some(cl) = dto.cloudy {
+                c = c.with_cloudy_border(cl);
+            }
+            c.to_annotation()
+        }
+    };
+    Ok(annotation)
+}
+
+fn build_annotation(dto: &AddAnnotationJson) -> Result<Annotation, String> {
+    let common = dto.common.clone();
+    let opacity = opacity_for(&dto.kind, &common)?;
+    let mut annotation = match dto.kind.as_str() {
+        "free_text" => build_free_text(dto, &common)?,
+        "ink" => build_ink(dto)?,
+        kind @ ("polygon" | "polyline") => build_polygonish(dto, kind, &common, opacity)?,
+        "file_attachment" => build_file_attachment(dto)?,
+        "popup" => build_popup(dto)?,
+        kind @ ("highlight" | "underline" | "strikeout" | "squiggly") => build_markup(dto, kind)?,
+        "line" => build_line(dto)?,
+        kind @ ("square" | "circle") => build_shape(dto, kind)?,
         other => {
             return Err(format!(
                 "unsupported creation kind {other:?} (see oxidize_page_add_annotation_json docs)"
@@ -575,41 +654,28 @@ fn build_annotation(dto: &AddAnnotationJson) -> Result<Annotation, String> {
         }
     };
 
-    // Common options. Fields the kind already applied (contents/subject/color
-    // on markup; border on polygon/polyline) are intentionally not repeated.
-    let mut annotation = annotation;
+    // Single home for the common options.
     if let Some(common) = &common {
-        if !matches!(
-            dto.kind.as_str(),
-            "highlight" | "underline" | "strikeout" | "squiggly"
-        ) {
-            if let Some(contents) = &common.contents {
-                annotation = annotation.with_contents(contents.clone());
-            }
-            if let Some(subject) = &common.subject {
-                annotation = annotation.with_subject(subject.clone());
-            }
+        if let Some(contents) = &common.contents {
+            annotation = annotation.with_contents(contents.clone());
+        }
+        if let Some(subject) = &common.subject {
+            annotation = annotation.with_subject(subject.clone());
         }
         if let Some(name) = &common.name {
             annotation = annotation.with_name(name.clone());
         }
-        if !consumes_border
-            && !matches!(
-                dto.kind.as_str(),
-                "highlight" | "underline" | "strikeout" | "squiggly"
-            )
-        {
-            if let Some(c) = &common.color {
-                annotation = annotation.with_color(rgb(c));
-            }
+        if let Some(c) = &common.color {
+            annotation = annotation.with_color(rgb(c));
         }
-        if !consumes_border {
+        // polygon/polyline carry a kind-local /BS inside `properties`, which
+        // shadows the base /BS at serialization; their builders consumed the
+        // border already, so the central application is skipped for them.
+        if !matches!(dto.kind.as_str(), "polygon" | "polyline") {
             if let Some(b) = &common.border {
-                let style = border_style_type(&b.style)
-                    .ok_or_else(|| format!("unknown border style {:?}", b.style))?;
                 annotation = annotation.with_border(BorderStyle {
                     width: b.width,
-                    style,
+                    style: b.style.into(),
                     dash_pattern: b.dash_pattern.clone(),
                 });
             }
@@ -631,16 +697,6 @@ fn build_annotation(dto: &AddAnnotationJson) -> Result<Annotation, String> {
     Ok(annotation)
 }
 
-fn polygon_border(b: &BorderJson) -> Result<PolygonBorderStyle, String> {
-    let style = polygon_border_style(&b.style)
-        .ok_or_else(|| format!("unknown border style {:?}", b.style))?;
-    Ok(PolygonBorderStyle {
-        width: b.width,
-        style,
-        dash_pattern: b.dash_pattern.clone(),
-    })
-}
-
 // ── Export ────────────────────────────────────────────────────────────────────
 
 /// Add a typed annotation to a page from a JSON request (#98 creation gaps
@@ -648,9 +704,10 @@ fn polygon_border(b: &BorderJson) -> Result<PolygonBorderStyle, String> {
 ///
 /// # Returns
 /// `Success`; or `NullPointer`, `InvalidUtf8`, `SerializationError`
-/// (malformed JSON), `InvalidArgument` (unknown kind, missing or invalid
-/// per-kind fields, geometry rejected by core validators), or `Panic`.
-/// A failure never appends anything to the page.
+/// (malformed JSON, unknown enumeration tokens, non-representable numeric
+/// literals), `InvalidArgument` (unknown kind, missing or invalid per-kind
+/// fields, limits exceeded, geometry rejected by core validators), or
+/// `Panic`. A failure never appends anything to the page.
 ///
 /// # Safety
 /// - `page` must be a valid `PageHandle` pointer.
@@ -986,6 +1043,101 @@ mod tests {
                 "cloudy border missing: {text}"
             );
             assert!(text.contains("/Subtype /Circle"));
+        }
+    }
+
+    #[test]
+    fn popup_full_flag_set_survives_serialization() {
+        // QR #98: the popup-local /F is a 2-bit projection that shadowed the
+        // base flags; the central pass must carry the complete set (Print=4,
+        // NoZoom=8, Locked=128 -> 140).
+        unsafe {
+            let page = new_page();
+            let code = add(
+                page,
+                r#"{"kind":"popup","rect":[0,0,100,50],"parent_object":6,"common":{"flags":{"print":true,"no_zoom":true,"locked":true}}}"#,
+            );
+            assert_eq!(code, ErrorCode::Success as c_int);
+            let bytes = page_bytes(page);
+            let text = spaced(&String::from_utf8_lossy(&bytes));
+            assert!(text.contains("/F 140"), "complete flag set missing: {text}");
+        }
+    }
+
+    #[test]
+    fn opacity_is_rejected_outside_polygon_kinds() {
+        unsafe {
+            let page = new_page();
+            let code = add(
+                page,
+                r#"{"kind":"free_text","rect":[0,0,40,20],"text":"t","common":{"opacity":0.5}}"#,
+            );
+            assert_eq!(
+                code,
+                ErrorCode::InvalidArgument as c_int,
+                "unsupported opacity must reject, not no-op"
+            );
+            assert_eq!((*page).inner.annotations().len(), 0);
+            crate::page::oxidize_page_free(page);
+        }
+    }
+
+    #[test]
+    fn file_attachment_rejects_empty_name_and_nul_mime() {
+        unsafe {
+            let page = new_page();
+            let code = add(
+                page,
+                r#"{"kind":"file_attachment","rect":[0,0,10,10],"file_name":"","payload_base64":"AA=="}"#,
+            );
+            assert_eq!(code, ErrorCode::InvalidArgument as c_int);
+            let code = add(
+                page,
+                r#"{"kind":"file_attachment","rect":[0,0,10,10],"file_name":"a","payload_base64":"AA==","mime_type":"text\u0000plain"}"#,
+            );
+            assert_eq!(
+                code,
+                ErrorCode::InvalidArgument as c_int,
+                "NUL MIME must be rejected before it poisons later saves"
+            );
+            assert_eq!((*page).inner.annotations().len(), 0);
+            crate::page::oxidize_page_free(page);
+        }
+    }
+
+    #[test]
+    fn limits_report_their_own_conditions() {
+        unsafe {
+            let page = new_page();
+            let strokes = {
+                let mut v = String::from("[");
+                for i in 0..(MAX_INK_STROKES + 1) {
+                    if i > 0 {
+                        v.push(',');
+                    }
+                    v.push_str("[[1,2]]");
+                }
+                v.push(']');
+                v
+            };
+            let code = add(page, &format!(r#"{{"kind":"ink","strokes":{strokes}}}"#));
+            assert_eq!(code, ErrorCode::InvalidArgument as c_int);
+            let quads = vec!["1"; MAX_QUAD_NUMBERS + 1].join(",");
+            let code = add(
+                page,
+                &format!(r#"{{"kind":"squiggly","rect":[0,0,10,10],"quads":[{quads}]}}"#),
+            );
+            assert_eq!(code, ErrorCode::InvalidArgument as c_int);
+            let code = add(page, r#"{"kind":"rect-nope","rect":[0,0,-5,5]}"#);
+            assert_eq!(
+                code,
+                ErrorCode::InvalidArgument as c_int,
+                "unknown kind first"
+            );
+            let code = add(page, r#"{"kind":"free_text","rect":[0,0,-5,5],"text":"t"}"#);
+            assert_eq!(code, ErrorCode::InvalidArgument as c_int);
+            assert_eq!((*page).inner.annotations().len(), 0);
+            crate::page::oxidize_page_free(page);
         }
     }
 }

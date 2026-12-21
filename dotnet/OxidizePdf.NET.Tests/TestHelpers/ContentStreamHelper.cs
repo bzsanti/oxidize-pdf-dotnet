@@ -15,6 +15,15 @@ public static class ContentStreamHelper
     /// Color-space resource entries live in the page resource dict, which is not
     /// compressed, so this is sufficient for /ColorSpace dict assertions.
     /// </summary>
+    /// <summary>
+    /// Latin1 (byte-preserving) text with all whitespace runs collapsed to
+    /// single spaces: PDF writers line-wrap dictionary entries, and assertions
+    /// should target VALUES, not the writer's spacing choices.
+    /// </summary>
+    public static string Norm(byte[] pdfBytes) =>
+        string.Join(' ', ToLatin1(pdfBytes).Split(
+            (char[])[' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries));
+
     public static string ToLatin1(byte[] pdfBytes) =>
         Encoding.Latin1.GetString(pdfBytes);
 

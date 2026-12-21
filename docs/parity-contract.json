@@ -376,7 +376,7 @@
       "common"
     ],
     "PdfPage.AddAnnotationShape": [
-      "square",
+      "kind",
       "x",
       "y",
       "width",
@@ -1098,6 +1098,10 @@
       "MaxReferences": 1048576,
       "MaxPages": 10000,
       "MaxResultBytes": 268435456
+    },
+    "Models.PdfAnnotationBorder": {
+      "Width": 1.0,
+      "Style": 0
     }
   },
   "behavior_tests": [

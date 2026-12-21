@@ -28,7 +28,12 @@ public sealed class PdfAnnotationOptions
     /// <summary>ISO 32000-1 Table 165 flag bits.</summary>
     public PdfAnnotationFlags? Flags { get; init; }
 
-    /// <summary>/CA non-normalized appearance in [0.0, 1.0]; omitted when null.</summary>
+    /// <summary>
+    /// /CA non-normalized appearance in [0.0, 1.0]; omitted when null. Only
+    /// <c>AddPolygon</c>/<c>AddPolyline</c> support it: the core has no opacity
+    /// field on the base annotation, so other kinds reject the request
+    /// (QR #98: no silent no-op).
+    /// </summary>
     public double? Opacity { get; init; }
 
     internal Dictionary<string, object?> ToDto()
@@ -133,6 +138,15 @@ public enum PdfMarkupKind
     Squiggly,
 }
 
+/// <summary>Geometric shape kinds for <see cref="PdfPage.AddAnnotationShape"/>.</summary>
+public enum PdfShapeKind
+{
+    /// <summary>Closed rectangle (/Subtype /Square).</summary>
+    Square,
+    /// <summary>Closed ellipse (/Subtype /Circle).</summary>
+    Circle,
+}
+
 /// <summary>FileAttachment appearance icon (/Name).</summary>
 public enum PdfFileAttachmentIcon
 {
@@ -183,6 +197,13 @@ internal static class PdfAnnotationWireNames
         PdfMarkupKind.Squiggly => "squiggly",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind,
             "Undefined markup kind; only the four core-creation kinds are supported."),
+    };
+
+    public static string ToWireName(this PdfShapeKind kind) => kind switch
+    {
+        PdfShapeKind.Square => "square",
+        PdfShapeKind.Circle => "circle",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Undefined shape kind."),
     };
 
     public static string ToWireName(this PdfFileAttachmentIcon icon) => icon switch
