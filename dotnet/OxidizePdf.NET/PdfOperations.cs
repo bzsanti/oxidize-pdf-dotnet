@@ -396,7 +396,14 @@ public static partial class PdfOperations
     /// <exception cref="ArgumentNullException">If <paramref name="pdfBytes"/> or <paramref name="fields"/> is null.</exception>
     /// <exception cref="ArgumentException">If <paramref name="pdfBytes"/> is empty or <paramref name="fields"/> is empty.</exception>
     /// <exception cref="OperationCanceledException">If the operation is cancelled.</exception>
-    /// <exception cref="PdfExtractionException">If parsing fails or a named field does not exist.</exception>
+    /// <exception cref="PdfFormFillException">
+    /// If parsing fails or the fill is rejected; <see cref="PdfFormFillException.Kind"/>
+    /// distinguishes policy rejections (<see cref="PdfFormFillErrorKind.PermissionDenied"/>:
+    /// DocMDP certification, FieldMDP locks, read-only fields, encrypted base) from
+    /// request-level failures (<see cref="PdfFormFillErrorKind.InvalidInput"/>: unknown
+    /// field, value not encodable for the synthesized appearance) and document failures.
+    /// A rejected fill never returns partial bytes.
+    /// </exception>
     public static Task<byte[]> FillFormFieldsAsync(
         byte[] pdfBytes,
         IReadOnlyDictionary<string, string> fields,
@@ -989,7 +996,7 @@ public static partial class PdfOperations
                 out outPtr,
                 out outLen);
 
-            ThrowIfError(result, "Failed to fill form fields on existing PDF");
+            ThrowIfFillError(result);
 
             var length = (int)outLen;
             var output = new byte[length];
@@ -1015,6 +1022,28 @@ public static partial class PdfOperations
         var rustError = NativeMethods.GetLastError();
         var detail = !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
         throw new PdfExtractionException($"{message}: {detail}");
+    }
+
+    private static void ThrowIfFillError(int errorCode)
+    {
+        if (errorCode == (int)NativeMethods.ErrorCode.Success)
+            return;
+
+        var rustError = NativeMethods.GetLastError();
+        var detail = !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
+
+        // #92: classify native fill failures so certification (DocMDP),
+        // field-lock (FieldMDP) and read-only rejections are distinguishable
+        // from request-level failures without parsing message text.
+        var kind = errorCode switch
+        {
+            (int)NativeMethods.ErrorCode.PermissionError => PdfFormFillErrorKind.PermissionDenied,
+            (int)NativeMethods.ErrorCode.EncryptionError => PdfFormFillErrorKind.Encryption,
+            (int)NativeMethods.ErrorCode.InvalidArgument => PdfFormFillErrorKind.InvalidInput,
+            (int)NativeMethods.ErrorCode.Panic => PdfFormFillErrorKind.NativeFailure,
+            _ => PdfFormFillErrorKind.DocumentFailure,
+        };
+        throw new PdfFormFillException(kind, $"Failed to fill form fields on existing PDF: {detail}");
     }
 
     // ── Private DTOs ──────────────────────────────────────────────────────────
