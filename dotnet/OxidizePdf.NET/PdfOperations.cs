@@ -396,7 +396,21 @@ public static partial class PdfOperations
     /// <exception cref="ArgumentNullException">If <paramref name="pdfBytes"/> or <paramref name="fields"/> is null.</exception>
     /// <exception cref="ArgumentException">If <paramref name="pdfBytes"/> is empty or <paramref name="fields"/> is empty.</exception>
     /// <exception cref="OperationCanceledException">If the operation is cancelled.</exception>
-    /// <exception cref="PdfExtractionException">If parsing fails or a named field does not exist.</exception>
+    /// <exception cref="PdfFormFillException">
+    /// If parsing fails or the fill is rejected; <see cref="PdfFormFillException.Kind"/>
+    /// distinguishes policy rejections (<see cref="PdfFormFillErrorKind.PermissionDenied"/>:
+    /// DocMDP certification, FieldMDP locks, read-only fields, encrypted base) from
+    /// request-level failures (<see cref="PdfFormFillErrorKind.InvalidInput"/>: unknown
+    /// field, value not encodable for the synthesized appearance) and document failures.
+    /// A rejected fill never returns partial bytes.
+    /// </exception>
+    /// <remarks>
+    /// Multi-field batches: the appended incremental update (and thus the exact
+    /// output bytes and trailer <c>/ID</c> second element) depends on the
+    /// enumeration order of <paramref name="fields"/>. The filled document's
+    /// observable field values do not. Do not fixation output bytes across
+    /// differently ordered equivalent batches.
+    /// </remarks>
     public static Task<byte[]> FillFormFieldsAsync(
         byte[] pdfBytes,
         IReadOnlyDictionary<string, string> fields,
@@ -989,7 +1003,7 @@ public static partial class PdfOperations
                 out outPtr,
                 out outLen);
 
-            ThrowIfError(result, "Failed to fill form fields on existing PDF");
+            ThrowIfFillError(result);
 
             var length = (int)outLen;
             var output = new byte[length];
@@ -1012,9 +1026,35 @@ public static partial class PdfOperations
         if (errorCode == (int)NativeMethods.ErrorCode.Success)
             return;
 
+        throw new PdfExtractionException($"{message}: {NativeErrorDetail(errorCode)}");
+    }
+
+    /// <summary>Last-error text, falling back to the code name.</summary>
+    private static string NativeErrorDetail(int errorCode)
+    {
         var rustError = NativeMethods.GetLastError();
-        var detail = !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
-        throw new PdfExtractionException($"{message}: {detail}");
+        return !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
+    }
+
+    private static void ThrowIfFillError(int errorCode)
+    {
+        if (errorCode == (int)NativeMethods.ErrorCode.Success)
+            return;
+
+        // #92: classify native fill failures so certification (DocMDP),
+        // field-lock (FieldMDP) and read-only rejections are distinguishable
+        // from request-level failures without parsing message text. The native
+        // message already names the operation and field, so it is not
+        // re-prefixed here.
+        var kind = errorCode switch
+        {
+            (int)NativeMethods.ErrorCode.PermissionError => PdfFormFillErrorKind.PermissionDenied,
+            (int)NativeMethods.ErrorCode.InvalidArgument => PdfFormFillErrorKind.InvalidInput,
+            (int)NativeMethods.ErrorCode.Panic => PdfFormFillErrorKind.NativeFailure,
+            (int)NativeMethods.ErrorCode.UnsupportedFeature => PdfFormFillErrorKind.NativeFailure,
+            _ => PdfFormFillErrorKind.DocumentFailure,
+        };
+        throw new PdfFormFillException(kind, NativeErrorDetail(errorCode));
     }
 
     // ── Private DTOs ──────────────────────────────────────────────────────────

@@ -440,9 +440,13 @@ struct FieldFillJson {
 ///   `oxidize_free_bytes`.
 ///
 /// # Returns
-/// `Success`; or `NullPointer`, `InvalidUtf8`, `InvalidArgument` (bad JSON or
-/// empty field list), `PdfParseError` (`pdf_len == 0`, parse failure, or an
-/// unknown field name). `*out_bytes` is null on any error.
+/// `Success`; or `NullPointer`, `InvalidUtf8`, `Panic`,
+/// `InvalidArgument` (bad JSON, empty field list, unknown field name, or a
+/// value the appearance font cannot encode),
+/// `PermissionError` (DocMDP certification, FieldMDP field lock, effective
+/// read-only `/Ff` including inherited flags, or an encrypted base), or
+/// `PdfParseError` (`pdf_len == 0`, parse failure, malformed policy or field
+/// structure). `*out_bytes` is null on any error.
 ///
 /// # Safety
 /// - `pdf_bytes` must point to `pdf_len` readable bytes.
@@ -502,7 +506,24 @@ pub unsafe extern "C" fn oxidize_fill_existing_form_json(
             Ok(b) => b,
             Err(e) => {
                 set_last_error(format!("Failed to fill form fields: {e}"));
-                return ErrorCode::PdfParseError as c_int;
+                // #92: the core distinguishes policy rejections (DocMDP,
+                // FieldMDP, read-only /Ff including inherited flags, encrypted
+                // bases — all surfaced as `PermissionDenied` by core 5.8.0)
+                // from request-level failures (unknown field, values the
+                // appearance font cannot encode) and from structural parse
+                // errors. Precedent for the permission fold:
+                // `tagged_existing.rs` and `generation.rs`; the
+                // `EncryptionError` arm is forward-defense for core versions
+                // that report encryption at that variant. Unlike
+                // `tagged_existing.rs`, `EncodingError` here is a caller-value
+                // problem (request-level), not serialization.
+                return match e {
+                    oxidize_pdf::PdfError::PermissionDenied(_)
+                    | oxidize_pdf::PdfError::EncryptionError(_) => ErrorCode::PermissionError,
+                    oxidize_pdf::PdfError::FieldNotFound(_) => ErrorCode::InvalidArgument,
+                    oxidize_pdf::PdfError::EncodingError(_) => ErrorCode::InvalidArgument,
+                    _ => ErrorCode::PdfParseError,
+                } as c_int;
             }
         };
 
@@ -936,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn fill_existing_form_unknown_field_errors_and_nulls_out() {
+    fn fill_existing_form_unknown_field_is_invalid_argument_and_nulls_out() {
         unsafe {
             let base = build_form_template("full_name");
             let fields = CString::new(r#"[{"name":"does_not_exist","value":"x"}]"#).unwrap();
@@ -949,10 +970,10 @@ mod tests {
                 &mut out,
                 &mut out_len,
             );
-            assert_ne!(
+            assert_eq!(
                 code,
-                ErrorCode::Success as c_int,
-                "filling an unknown field must error"
+                ErrorCode::InvalidArgument as c_int,
+                "unknown field is a request-level failure, not a parse error"
             );
             assert!(out.is_null(), "out_bytes must be null on error");
             assert_eq!(out_len, 0, "out_len must be 0 on error");
@@ -993,6 +1014,134 @@ mod tests {
             );
             // Null pdf pointer is caught before the length check.
             assert_eq!(code, ErrorCode::NullPointer as c_int);
+        }
+    }
+
+    // ── #92 typed error mapping ───────────────────────────────────────────────
+
+    /// Independently written (not writer-generated) single-field PDF. The
+    /// field `name` is read-only when `read_only`, and the document carries
+    /// `/Perms /DocMDP` (P=1) when `certified`. Mirrors `template_with_policy`
+    /// in `tests/incremental_form_core_contract.rs` — keep the two in sync:
+    /// they are the same fixture asserted at the direct-core and FFI layers.
+    fn existing_pdf(read_only: bool, certified: bool) -> Vec<u8> {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R] >>".to_string(),
+            "<< /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) >>".to_string(),
+            format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (original) /Ff {} /Rect [10 10 200 40] /P 3 0 R >>", u8::from(read_only)),
+        ];
+        if certified {
+            objects[0] =
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R /Perms << /DocMDP 6 0 R >> >>"
+                    .into();
+            objects.push("<< /Type /Sig /ByteRange [0 999999 1000001 1] /Contents <0000> /Reference [<< /TransformMethod /DocMDP /TransformParams << /P 1 /V /1.2 >> >>] >>".into());
+        }
+        let size = objects.len() + 1;
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = vec![0];
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for offset in offsets.iter().skip(1) {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        pdf
+    }
+
+    unsafe fn fill(base: &[u8], fields_json: &str) -> (c_int, Option<Vec<u8>>) {
+        let fields = CString::new(fields_json).unwrap();
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        let code = oxidize_fill_existing_form_json(
+            base.as_ptr(),
+            base.len(),
+            fields.as_ptr(),
+            &mut out,
+            &mut out_len,
+        );
+        let bytes = if out.is_null() {
+            None
+        } else {
+            let v = std::slice::from_raw_parts(out, out_len).to_vec();
+            crate::oxidize_free_bytes(out, out_len);
+            Some(v)
+        };
+        (code, bytes)
+    }
+
+    #[test]
+    fn fill_existing_form_read_only_is_permission_error() {
+        unsafe {
+            let base = existing_pdf(true, false);
+            let (code, out) = fill(&base, r#"[{"name":"name","value":"changed"}]"#);
+            assert_eq!(
+                code,
+                ErrorCode::PermissionError as c_int,
+                "read-only /Ff 1 must be a policy rejection, not a parse error"
+            );
+            assert!(out.is_none(), "no partial output on policy rejection");
+            let mut err: *mut c_char = std::ptr::null_mut();
+            crate::oxidize_get_last_error(&mut err);
+            let msg = if err.is_null() {
+                String::new()
+            } else {
+                let s = CStr::from_ptr(err).to_string_lossy().into_owned();
+                crate::oxidize_free_string(err);
+                s
+            };
+            // Last-error pass-through contract: the message carries the
+            // native prefix and names the field; the rejection class is
+            // pinned by the error code, not by core prose.
+            assert!(
+                msg.contains("Failed to fill form fields:") && msg.contains("name"),
+                "last error must carry the native prefix and the field name: {msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn fill_existing_form_docmdp_p1_is_permission_error() {
+        unsafe {
+            let base = existing_pdf(false, true);
+            let (code, out) = fill(&base, r#"[{"name":"name","value":"changed"}]"#);
+            assert_eq!(
+                code,
+                ErrorCode::PermissionError as c_int,
+                "DocMDP P=1 must be a policy rejection, not a parse error"
+            );
+            assert!(
+                out.is_none(),
+                "no partial output on certification rejection"
+            );
+            // Negative control: the identical field fills when uncertified.
+            let base = existing_pdf(false, false);
+            let (code, out) = fill(&base, r#"[{"name":"name","value":"changed"}]"#);
+            assert_eq!(code, ErrorCode::Success as c_int);
+            assert!(out.is_some_and(|b| b.starts_with(&base)));
+        }
+    }
+
+    #[test]
+    fn fill_existing_form_unencodable_value_is_invalid_argument() {
+        unsafe {
+            let base = existing_pdf(false, false);
+            // The synthesized WinAnsi /AP cannot represent U+4E16.
+            let (code, out) = fill(&base, r#"[{"name":"name","value":"世"}]"#);
+            assert_eq!(
+                code,
+                ErrorCode::InvalidArgument as c_int,
+                "an unencodable value is a request-level failure"
+            );
+            assert!(out.is_none(), "no partial output on encoding failure");
         }
     }
 

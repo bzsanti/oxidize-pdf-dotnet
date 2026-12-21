@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Prepare 0.24.0 with Rust core 5.7.0. Publication pending validation.
+- Incremental form fill (#92): `oxidize_fill_existing_form_json` now returns
+  `InvalidArgument` (9) for unknown field names and `PermissionError` (8) for
+  DocMDP/FieldMDP/read-only/encrypted rejections; previously these surfaced as
+  `PdfParseError` (3). Managed `FillFormFieldsAsync` throws the new
+  `PdfFormFillException` (subclass of `PdfExtractionException`) with a typed
+  `Kind`. Callers branching on the old code 3 see a silent reclassification.
 
 ## [0.23.0] - 2026-11-16
 

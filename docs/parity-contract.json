@@ -1,6 +1,6 @@
 {
   "core": "5.8.0",
-  "scope": "Audited signature slots, text extraction/recovery settings and existing-page geometry/resource provenance and raw/bounded streams and named image XObjects. Merge metadata source modes. Remaining Rust API pending audit; no total parity claim. Split options and suggested byte-result names. Tagged preflight and explicit preparation. Base-document incremental append/replacement, all writer fields and Info policy. CID collection sequences and bounded font glyph/vertical-metric inspection. Limited core PDF/A validation, eight levels, findings and operation errors. Arbitrary clipping paths and both winding rules. Explicit core form validation rules, masks, settings and ordered diagnostics. Core 5.5.0 XMP integration, explicit isolated calculation sequences, native batch workers, and managed seekable-stream lazy/page-at-a-time readers. Optional cl100k_base counting and selected-counter semantic/hybrid chunk budgets; other capabilities remain incomplete.",
+  "scope": "Audited signature slots, text extraction/recovery settings and existing-page geometry/resource provenance and raw/bounded streams and named image XObjects. Merge metadata source modes. Remaining Rust API pending audit; no total parity claim. Split options and suggested byte-result names. Tagged preflight and explicit preparation. Base-document incremental append/replacement, all writer fields and Info policy. CID collection sequences and bounded font glyph/vertical-metric inspection. Limited core PDF/A validation, eight levels, findings and operation errors. Arbitrary clipping paths and both winding rules. Explicit core form validation rules, masks, settings and ordered diagnostics. Incremental fill of existing documents with typed policy, request and document failure classification (#92). Core 5.5.0 XMP integration, explicit isolated calculation sequences, native batch workers, and managed seekable-stream lazy/page-at-a-time readers. Optional cl100k_base counting and selected-counter semantic/hybrid chunk budgets; other capabilities remain incomplete.",
   "callables": {
     "PdfSignatureSlots.CreateAsync": [
       "pdf",
@@ -299,6 +299,11 @@
       "data",
       "globals",
       "options"
+    ],
+    "PdfOperations.FillFormFieldsAsync": [
+      "pdfBytes",
+      "fields",
+      "ct"
     ]
   },
   "properties": {
@@ -823,6 +828,9 @@
       "LimitKind",
       "Limit",
       "Extension"
+    ],
+    "PdfFormFillException": [
+      "Kind"
     ]
   },
   "defaults": {
@@ -1143,6 +1151,20 @@
     "Jbig2DecodeTests.InvalidFileHeaderIsTypedAndDoesNotFallBack",
     "Jbig2DecodeTests.ResultMaterializationBudgetTripsAsAllocationFailure",
     "Jbig2DecodeTests.ZeroResultBudgetIsRejectedBeforeNativeCall",
-    "Jbig2DecodeTests.NullInputsAreRejected"
+    "Jbig2DecodeTests.NullInputsAreRejected",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_DocMdpP1_RejectsTypedWithoutOutput",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_FieldMdpIncludeLocksOnlyListedField",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_InheritedReadOnlyFlag_RejectsTyped",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_EncryptedBase_RejectsTyped",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_DocMdpP2_AllowsFormFill",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ValueUnencodableForAppearance_HasInvalidInputKind",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_BatchMixesValidAndUnknown_FailsClosedWithoutPartialOutput",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_Checkbox_SelectsAndClearsExportState",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_RadioGroup_SelectsDeclaredExportValue",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ComboBox_StoresValueWithoutOptMembershipValidation",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ExternalForm_PreservesPrefixAndChainsIncrement",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ExternalForm_RegeneratesTextAppearance",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_TextFieldBeyondMaxLen_StoresValueWithoutEnforcement",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ListBox_StoresDeclaredOptionValue"
   ]
 }
