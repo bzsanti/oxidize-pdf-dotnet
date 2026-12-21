@@ -5,6 +5,7 @@ use std::ptr;
 
 // ── Sub-modules ───────────────────────────────────────────────────────────────
 
+pub mod annotation_creation;
 pub mod annotations;
 pub mod batch;
 pub mod calculations;

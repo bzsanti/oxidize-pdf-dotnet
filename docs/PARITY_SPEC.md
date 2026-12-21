@@ -181,8 +181,9 @@ inventory; it is presence evidence, not a full behavioral audit.
 | ANN-002 | Write link annotations (URI + GoTo) | API `LinkAnnotation` | API `AddLinkUri` | Both: retain API contract; cross-bridge semantic equivalence remains unverified. |
 | ANN-003 | Write text markup (highlight, underline, strikeout) | API `MarkupAnnotation` | API `AddHighlight` | Both: retain API contract; cross-bridge semantic equivalence remains unverified. |
 | ANN-004 | Write text note + stamp + geometric annotations | API `TextAnnotation` | API `AddTextNote` | Both: retain API contract; cross-bridge semantic equivalence remains unverified. |
-| ANN-005 | FileAttachment annotation | API `FileAttachmentAnnotation` | Absent — no public FileAttachment creation API found | .NET: expose/validate FileAttachment creation; Python type presence does not certify all embedded-file semantics. |
-| ANN-006 | FreeText annotation | API `FreeTextAnnotation` | API `EditFreeTextAnnotationsAsync` | Python has creation and IncrementalFreeTextEditor; .NET EditFreeTextAnnotationsAsync targets existing PDFs. Keep creation and incremental editing distinct. |
+| ANN-005 | FileAttachment annotation | API `FileAttachmentAnnotation` | API `AddFileAttachment` (#98) | Both: retain API contract. .NET creation stores the payload byte-exact as the core-#774 indirect EmbeddedFile filespec (/FS + /EF /F), never executes content; Python type presence does not certify all embedded-file semantics. |
+| ANN-007 | Ink / Polygon / PolyLine / Popup / quad-markup / Line-ending / shape creation | API `InkAnnotation` etc. | API `AddInk`, `AddPolygon`, `AddPolyline`, `AddPopup`, `AddMarkup`, `AddAnnotationLine(endings)`, `AddAnnotationShape` (#98) | .NET creation reaches the core creation types with typed options; enum-only core variants (Caret, Sound, Movie, Screen, PrinterMark, TrapNet, Watermark) and /Redact have no core constructor and are not claimed. |
+| ANN-006 | FreeText annotation | API `FreeTextAnnotation` | API `AddFreeText` (#98) + `EditFreeTextAnnotationsAsync` | Python has creation and IncrementalFreeTextEditor; .NET now covers both: typed new-document creation and the existing-PDF editor. Creation and incremental editing remain distinct. |
 
 ## FORM capabilities
 

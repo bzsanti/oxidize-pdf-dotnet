@@ -24,6 +24,10 @@ public enum PdfGeometricKind
 }
 
 /// <summary>Standard line-end decoration.</summary>
+/// <remarks>Two wire vocabularies use this enum: editor JSON (PascalCase via
+/// the converter above) and the creation DTO (snake_case via
+/// OxidizePdf.NET.Models.PdfAnnotationWireNames.ToWireName). Serialize it only
+/// through the path that matches its consumer.</remarks>
 [JsonConverter(typeof(JsonStringEnumConverter<PdfAnnotationLineEnding>))]
 public enum PdfAnnotationLineEnding
 {

@@ -1613,6 +1613,11 @@ internal static partial class NativeMethods
         [MarshalAs(UnmanagedType.I1)] bool hasFill);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oxidize_page_add_annotation_json(
+        IntPtr page,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string json);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oxidize_page_add_annotation_circle(
         IntPtr page, double x, double y, double width, double height,
         double strokeR, double strokeG, double strokeB,

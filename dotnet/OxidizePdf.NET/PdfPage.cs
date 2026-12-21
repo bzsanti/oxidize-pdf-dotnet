@@ -2329,6 +2329,267 @@ public sealed class PdfPage : IDisposable
             throw new ObjectDisposedException(nameof(PdfPage));
     }
 
+    // ── #98 typed annotation creation (JSON DTO, single native export) ────────
+
+    /// <summary>
+    /// Add a FreeText annotation (ISO 32000-1 §12.5.6.7): <paramref name="text"/>
+    /// becomes /Contents; the font triple builds /DA. Core generates no /AP at
+    /// creation; viewers render the appearance.
+    /// </summary>
+    /// <param name="x">Lower-left X of the annotation rectangle.</param>
+    /// <param name="y">Lower-left Y of the annotation rectangle.</param>
+    /// <param name="width">Rectangle width; must be positive.</param>
+    /// <param name="height">Rectangle height; must be positive.</param>
+    /// <param name="text">Visible text (/Contents).</param>
+    /// <param name="font">Standard-14 font name (e.g. "Helvetica-Bold").</param>
+    /// <param name="fontSize">Font size in points; positive; null uses the native
+    /// default (12). Ignored when <paramref name="font"/> is null.</param>
+    /// <param name="alignment">Quadding: 0 left, 1 center, 2 right.</param>
+    /// <param name="richText">Optional /RC rich text string.</param>
+    /// <param name="defaultStyle">Optional /DS default style string.</param>
+    /// <param name="common">Common annotation options.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> outside 0..2.</exception>
+    /// <exception cref="PdfExtractionException">The native validator rejected the
+    /// request (rect geometry, font name, size). Rect/size validation lives in the
+    /// native layer, so those failures surface here, not as CLR argument exceptions.</exception>
+    public PdfPage AddFreeText(
+        double x, double y, double width, double height, string text,
+        string? font = null, double? fontSize = null, int alignment = 0,
+        string? richText = null, string? defaultStyle = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(text);
+        if (alignment is < 0 or > 2)
+            throw new ArgumentOutOfRangeException(nameof(alignment), alignment, "Alignment must be 0, 1 or 2.");
+        var fields = new Dictionary<string, object?>
+        {
+            ["text"] = text,
+            ["font"] = font,
+            ["alignment"] = alignment,
+        };
+        if (font is not null && fontSize is { } size) fields["font_size"] = size;
+        if (richText is not null) fields["rich_text"] = richText;
+        if (defaultStyle is not null) fields["default_style"] = defaultStyle;
+        AddAnnotation("free_text", new[] { x, y, width, height }, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add an Ink annotation from strokes; /Rect becomes the tight bbox of all
+    /// stroke points (core semantics), so the caller-supplied rectangle is not
+    /// used. Stroke count is bounded 1..4096.
+    /// </summary>
+    public PdfPage AddInk(
+        IEnumerable<IEnumerable<(double X, double Y)>> strokes,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(strokes);
+        var wire = strokes
+            .Select(stroke => (object)stroke.Select(p => new[] { p.X, p.Y }).ToArray())
+            .ToArray();
+        if (wire.Length == 0)
+            throw new ArgumentException("Ink needs at least one stroke.", nameof(strokes));
+        AddAnnotation("ink", null, new Dictionary<string, object?> { ["strokes"] = wire }, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a Polygon annotation (§12.5.6.16): at least three finite vertices;
+    /// core validates geometry and returns a typed rejection otherwise.
+    /// </summary>
+    public PdfPage AddPolygon(
+        IEnumerable<(double X, double Y)> vertices,
+        (double R, double G, double B)? fillColor = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        var fields = VertexFields(vertices, "polygon");
+        if (fillColor is { } fill) fields["fill_color"] = new[] { fill.R, fill.G, fill.B };
+        AddAnnotation("polygon", null, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a PolyLine annotation (§12.5.6.15): at least two finite vertices,
+    /// optional start/end line endings and interior color. Endpoints of the
+    /// polyline path (distinct from the line-segment overload).
+    /// </summary>
+    public PdfPage AddPolyline(
+        IEnumerable<(double X, double Y)> vertices,
+        PdfAnnotationLineEnding? startEnding = null,
+        PdfAnnotationLineEnding? endEnding = null,
+        (double R, double G, double B)? interiorColor = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        var fields = VertexFields(vertices, "polyline");
+        if (startEnding is { } s) fields["start_ending"] = s.ToWireName();
+        if (endEnding is { } e) fields["end_ending"] = e.ToWireName();
+        if (interiorColor is { } interior) fields["interior_color"] = new[] { interior.R, interior.G, interior.B };
+        AddAnnotation("polyline", null, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a FileAttachment annotation (§12.5.6.17): the payload is embedded as
+    /// an indirect EmbeddedFile stream (/FS filespec + /EF, core #774).
+    /// Attachment content is stored only — never executed, rendered or
+    /// extracted as an action by this library.
+    /// </summary>
+    /// <param name="x">Lower-left X of the icon rectangle.</param>
+    /// <param name="y">Lower-left Y of the icon rectangle.</param>
+    /// <param name="width">Icon width; positive.</param>
+    /// <param name="height">Icon height; positive.</param>
+    /// <param name="fileName">Displayed file name (/F, /UF).</param>
+    /// <param name="payload">Exact attachment bytes; stored as-is.</param>
+    /// <param name="mimeType">Optional MIME type; null stores no /Subtype.</param>
+    /// <param name="icon">Appearance icon; null uses the viewer default.</param>
+    /// <param name="common">Common annotation options.</param>
+    /// <exception cref="ArgumentNullException">Null file name or payload.</exception>
+    /// <exception cref="PdfExtractionException">The native validator rejected the request.</exception>
+    public PdfPage AddFileAttachment(
+        double x, double y, double width, double height,
+        string fileName, byte[] payload,
+        string? mimeType = null,
+        PdfFileAttachmentIcon? icon = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(fileName);
+        ArgumentNullException.ThrowIfNull(payload);
+        var fields = new Dictionary<string, object?>
+        {
+            ["file_name"] = fileName,
+            ["payload_base64"] = Convert.ToBase64String(payload),
+            ["mime_type"] = mimeType,
+            ["icon"] = icon?.ToWireName(),
+        };
+        AddAnnotation("file_attachment", new[] { x, y, width, height }, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a Popup annotation linked to an existing object number via /Parent.
+    /// Ceiling (#98, documented): object ids are assigned by the writer at save
+    /// time, so a pre-save caller-provided id is stored as given; core creates
+    /// no /Popup back-link on the parent annotation.
+    /// </summary>
+    public PdfPage AddPopup(
+        double x, double y, double width, double height,
+        uint parentObjectNumber, ushort parentGeneration = 0, bool open = false,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        var fields = new Dictionary<string, object?>
+        {
+            ["parent_object"] = parentObjectNumber,
+            ["parent_generation"] = parentGeneration,
+            ["open"] = open,
+        };
+        AddAnnotation("popup", new[] { x, y, width, height }, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a markup annotation (highlight/underline/strikeout/squiggly) with
+    /// arbitrary quad points (§12.5.6.11): <paramref name="quads"/> are
+    /// 4-point groups of [x1,y1,…,x4,y4]; null/empty uses the rectangle as a
+    /// single quad (matching the legacy rectangle constructors).
+    /// </summary>
+    public PdfPage AddMarkup(
+        PdfMarkupKind kind,
+        double x, double y, double width, double height,
+        IReadOnlyList<double[]>? quads = null,
+        string? author = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        Dictionary<string, object?>? fields = null;
+        if (quads is { Count: > 0 } list)
+        {
+            if (list.Any(q => q.Length != 8))
+                throw new ArgumentException("Each quad must carry exactly 8 numbers.", nameof(quads));
+            fields = new Dictionary<string, object?>
+            {
+                ["quads"] = list.SelectMany(q => q).ToArray(),
+            };
+        }
+        if (author is not null)
+            (fields ??= new Dictionary<string, object?>())["author"] = author;
+        AddAnnotation(kind.ToWireName(), new[] { x, y, width, height }, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a Line annotation with explicit start/end line endings and interior
+    /// color (the legacy <c>AddAnnotationLine</c> primitive overload is
+    /// unchanged).
+    /// </summary>
+    public PdfPage AddAnnotationLine(
+        double x1, double y1, double x2, double y2,
+        PdfAnnotationLineEnding startEnding,
+        PdfAnnotationLineEnding endEnding,
+        (double R, double G, double B)? interiorColor = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        var fields = new Dictionary<string, object?>
+        {
+            ["start"] = new[] { x1, y1 },
+            ["end"] = new[] { x2, y2 },
+            ["start_ending"] = startEnding.ToWireName(),
+            ["end_ending"] = endEnding.ToWireName(),
+            ["interior_color"] = interiorColor is { } i ? new[] { i.R, i.G, i.B } : null,
+        };
+        AddAnnotation("line", null, fields, common);
+        return this;
+    }
+
+    /// <summary>
+    /// Add a Square or Circle annotation with typed options (interior color,
+    /// cloudy border, border style). The legacy color-only overloads are
+    /// unchanged.
+    /// </summary>
+    public PdfPage AddAnnotationShape(
+        PdfShapeKind kind,
+        double x, double y, double width, double height,
+        (double R, double G, double B)? interiorColor = null,
+        double? cloudyBorderIntensity = null,
+        PdfAnnotationOptions? common = null)
+    {
+        ThrowIfDisposed();
+        var fields = new Dictionary<string, object?>
+        {
+            ["interior_color"] = interiorColor is { } i ? new[] { i.R, i.G, i.B } : null,
+            ["cloudy"] = cloudyBorderIntensity,
+        };
+        AddAnnotation(kind.ToWireName(), new[] { x, y, width, height }, fields, common);
+        return this;
+    }
+
+    private static Dictionary<string, object?> VertexFields(
+        IEnumerable<(double X, double Y)> vertices, string kindName)
+    {
+        ArgumentNullException.ThrowIfNull(vertices);
+        var wire = vertices.Select(v => new[] { v.X, v.Y }).ToArray();
+        if (wire.Length == 0)
+            throw new ArgumentException($"At least one vertex is required for {kindName}.", nameof(vertices));
+        return new Dictionary<string, object?> { ["vertices"] = wire };
+    }
+
+    private void AddAnnotation(
+        string kind,
+        double[]? rect,
+        Dictionary<string, object?>? fields,
+        PdfAnnotationOptions? common)
+    {
+        var json = PdfAnnotationJson.Build(kind, rect, fields, common);
+        ThrowIfError(NativeMethods.oxidize_page_add_annotation_json(_handle, json),
+            $"Failed to add {kind} annotation");
+    }
+
     private static void ThrowIfError(int errorCode, string message)
     {
         if (errorCode == (int)NativeMethods.ErrorCode.Success)
