@@ -12,7 +12,8 @@ current sources.
 | Core #774 FileAttachment payload + MIME | Demonstrated upstream: closed 2026-10-18; `native/tests/annotation_creation_core_contract.rs` 4/4 pass on the pinned 5.8.0 (2026-12-21, branch tip) incl. indirect embedded-file stream and text/plain round-trip — previously the two failing rows | bridge must expose creation through FFI/managed and prove it at the real boundary |
 | Core #795 public polyline/polygon option types | Demonstrated: closed, and externally verified against published 5.9.0 by `dev-tools/released-contract-probe` (acta cited in the #92 section above; probe test `public_polyline_endings_and_polygon_borders_survive_pdf_serialization`) | same: bind the now-public types managed-side |
 | Inventory of missing constructors | Demonstrated this increment (2026-12-21, two independent inventories of core 5.8.0 `src/annotations/` vs `native/src/annotations.rs` vs `PdfPage.cs`) — finite gap table below | implement behind one JSON-DTO export, `forms.rs` pattern |
-| Real-FFI behavior/bounds/MIME tests, parity gate, QR, platform CI | Pending | required before acceptance; no completion claim from diagnostics alone |
+| Creation FFI/managed surface (G1-G8) | Demonstrated: one kind-tagged export `oxidize_page_add_annotation_json` (DTO mirroring `forms.rs`) + typed `PdfPage` constructors/options/enums; 13 native inline + 16 managed real-FFI tests pass; full suites green (managed 1315/1315 non-corpus, native 280 + contracts) | parity registration, QR, platform CI |
+| Real-FFI behavior/bounds/MIME tests | Demonstrated this increment | QR, platform CI pending |
 
 ## #98 gap table (core-supported creation → bridge surface)
 
