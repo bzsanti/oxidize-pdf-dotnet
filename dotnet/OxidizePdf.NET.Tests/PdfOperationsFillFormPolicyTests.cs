@@ -283,6 +283,28 @@ public class PdfOperationsFillFormPolicyTests
         Assert.Equal("ZZZ", fields.Single(f => f.FieldName == "city").Value);
     }
 
+    [Fact]
+    public async Task FillFormFields_TextFieldBeyondMaxLen_StoresValueWithoutEnforcement()
+    {
+        using var doc = new PdfDocument();
+        doc.EnableForms();
+        using var page = PdfPage.A4();
+        page.AddFormWidget(doc.AddTextField("pin", 50, 700, 150, 720, maxLength: 4));
+        doc.AddPage(page);
+        var template = doc.SaveToBytes();
+
+        // Pinned core behavior (#92): the incremental filler writes /V without
+        // enforcing /MaxLen (or /Opt membership). The read path still reports
+        // the declared limit. This is documented non-enforcement, not a claim
+        // the viewer will accept the value.
+        var filled = await PdfOperations.FillFormFieldsAsync(template,
+            new Dictionary<string, string> { ["pin"] = "1234567890" });
+        var fields = await new PdfExtractor().GetFormFieldsAsync(filled);
+        var field = fields.Single(f => f.FieldName == "pin");
+        Assert.Equal("1234567890", field.Value);
+        Assert.Equal(4, field.MaxLength);
+    }
+
     // ── Incremental-update integrity on a foreign-authored form ─────────────────
 
     [Fact]
