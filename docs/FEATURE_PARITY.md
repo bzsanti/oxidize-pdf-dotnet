@@ -1,3 +1,25 @@
+# Current increment: annotation creation acceptance (#98), 2026-12-21
+
+Branch `feat/issue-98-annotation-creation` from develop `0f88dfae`; native pin
+`=5.8.0`. Purpose: pass the behavioral acceptance of
+[oxidize-pdf-dotnet #98](https://github.com/bzsanti/oxidize-pdf-dotnet/issues/98)
+— creation parity for the annotation kinds the core supports publicly but the
+bridge does not expose. Both historical blockers are closed and re-verified on
+current sources.
+
+| Requirement / source | State / evidence | Blocker / next action |
+| --- | --- | --- |
+| Core #774 FileAttachment payload + MIME | Demonstrated upstream: closed 2026-10-18; `native/tests/annotation_creation_core_contract.rs` 4/4 pass on the pinned 5.8.0 (2026-12-21, branch tip) incl. indirect embedded-file stream and text/plain round-trip — previously the two failing rows | bridge must expose creation through FFI/managed and prove it at the real boundary |
+| Core #795 public polyline/polygon option types | Demonstrated: closed, and externally verified against published 5.9.0 by `dev-tools/released-contract-probe` (acta cited in the #92 section above; probe test `public_polyline_endings_and_polygon_borders_survive_pdf_serialization`) | same: bind the now-public types managed-side |
+| Inventory of missing constructors | Pending this increment | FreeText/Ink/Popup/Polygon/Polyline/FileAttachment + subtype options per the exploration results recorded below |
+| Real-FFI behavior/bounds/MIME tests, parity gate, QR, platform CI | Pending | required before acceptance; no completion claim from diagnostics alone |
+
+Explicit product rule from the issue, carried forward: embedded actions and
+attachment content are stored, never executed or rendered by the bridge.
+
+Earlier sections below are historical, superseded only where this section or
+the #92 section gives current evidence.
+
 # Current increment: incremental form fill acceptance (#92), 2026-12-21
 
 Branch `feat/issue-92-form-fill-acceptance` from develop `8a1a8ab`; native pin
