@@ -1,3 +1,24 @@
+# Current increment: incremental form fill acceptance (#92), 2026-12-21
+
+Branch `feat/issue-92-form-fill-acceptance` from develop `8a1a8ab`; native pin
+`=5.8.0`. Purpose: pass the behavioral acceptance of
+[oxidize-pdf-dotnet #92](https://github.com/bzsanti/oxidize-pdf-dotnet/issues/92)
+through the real FFI. All three upstream blockers recorded in earlier sections
+are closed on released cores and re-verified on current sources; nothing here
+revives them.
+
+| Requirement / source | State / evidence | Blocker / next action |
+| --- | --- | --- |
+| Core #770 ReadOnly rejection | Demonstrated: `native/tests/incremental_form_core_contract.rs` 4/4 pass on the pinned 5.8.0 (2026-12-21, HEAD `8a1a8ab`); fixed upstream since 5.5.1 | keep as direct-core control; real-FFI managed coverage exists (`PdfOperationsFillFormTests`) |
+| Core #794 DocMDP P=1 rejection | Demonstrated: same 4/4 direct-core run; externally verified against the published 5.9.0 crate by `dev-tools/released-contract-probe` 9/9 — acta `docs/reports/2026-12-20-issue-794-795-contrast.md` (bzsanti/oxidizePdf develop `2db1477d`); managed real-FFI rejection typed (`PdfOperationsFillFormPolicyTests`) | none for #92 scope; cryptographic signature validity stays out of the contract |
+| FFI error classification | Demonstrated: `oxidize_fill_existing_form_json` maps core errors to `PermissionError`/`InvalidArgument`/`PdfParseError`; managed `PdfFormFillException.Kind` mirrors them; native inline tests + 12 managed real-FFI tests pass (20/20 fill suite) | platform CI |
+| Single/batch fill, all core-supported field kinds, invalid values | Demonstrated through the real FFI: text, checkbox and radio export state, foreign hand-built form read-back, unencodable value rejected as `InvalidInput`, choice fields documented as not `/Opt`-validated | none |
+| Ownership, prefix, no-partial-output | Demonstrated: verbatim base prefix + `/Prev` chain, batch fail-closed with no leaked state, input arrays never mutated | none |
+| Parity gate, platform CI, quality/security review | Parity contract registers the callable, exception property and 12 behavior tests; gate green locally | proportional QR, PR platform CI before integration |
+
+Earlier sections below are historical, superseded only where this section
+gives current evidence.
+
 # Current parity baseline — core 5.7.0, .NET 0.24.0
 
 The current published binding pins core 5.7.0. See the [current source-backed inventory](PARITY_SPEC.md) for capability status and blockers. The checkpoints below are historical and do not establish current completeness.
