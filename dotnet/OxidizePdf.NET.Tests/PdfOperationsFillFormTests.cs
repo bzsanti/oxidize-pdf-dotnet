@@ -86,12 +86,14 @@ public class PdfOperationsFillFormTests
         var template = doc.SaveToBytes();
         var original = template.ToArray();
 
-        var error = await Assert.ThrowsAsync<PdfExtractionException>(() =>
+        var error = await Assert.ThrowsAsync<PdfFormFillException>(() =>
             PdfOperations.FillFormFieldsAsync(template, new Dictionary<string, string>
             {
                 ["writable"] = "changed",
                 ["locked"] = "forbidden",
             }));
+        // #92: read-only rejection is classified, not just named in the text.
+        Assert.Equal(PdfFormFillErrorKind.PermissionDenied, error.Kind);
         Assert.Contains("read-only", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(original, template);
 
@@ -109,10 +111,13 @@ public class PdfOperationsFillFormTests
     {
         var template = BuildTemplate("full_name");
 
-        await Assert.ThrowsAsync<PdfExtractionException>(() =>
+        // #92: unknown names are typed InvalidInput (a request failure), while
+        // remaining catchable as PdfExtractionException.
+        var error = await Assert.ThrowsAsync<PdfFormFillException>(() =>
             PdfOperations.FillFormFieldsAsync(
                 template,
                 new Dictionary<string, string> { ["does_not_exist"] = "x" }));
+        Assert.Equal(PdfFormFillErrorKind.InvalidInput, error.Kind);
     }
 
     [Fact]
