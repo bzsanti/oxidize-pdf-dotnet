@@ -11,8 +11,40 @@ current sources.
 | --- | --- | --- |
 | Core #774 FileAttachment payload + MIME | Demonstrated upstream: closed 2026-10-18; `native/tests/annotation_creation_core_contract.rs` 4/4 pass on the pinned 5.8.0 (2026-12-21, branch tip) incl. indirect embedded-file stream and text/plain round-trip — previously the two failing rows | bridge must expose creation through FFI/managed and prove it at the real boundary |
 | Core #795 public polyline/polygon option types | Demonstrated: closed, and externally verified against published 5.9.0 by `dev-tools/released-contract-probe` (acta cited in the #92 section above; probe test `public_polyline_endings_and_polygon_borders_survive_pdf_serialization`) | same: bind the now-public types managed-side |
-| Inventory of missing constructors | Pending this increment | FreeText/Ink/Popup/Polygon/Polyline/FileAttachment + subtype options per the exploration results recorded below |
+| Inventory of missing constructors | Demonstrated this increment (2026-12-21, two independent inventories of core 5.8.0 `src/annotations/` vs `native/src/annotations.rs` vs `PdfPage.cs`) — finite gap table below | implement behind one JSON-DTO export, `forms.rs` pattern |
 | Real-FFI behavior/bounds/MIME tests, parity gate, QR, platform CI | Pending | required before acceptance; no completion claim from diagnostics alone |
+
+## #98 gap table (core-supported creation → bridge surface)
+
+Existing exports stay untouched (API preservation); every row below is the
+addition being accepted. Payload bytes cross the boundary as base64 (the
+dependency exists in the native crate; no new deps).
+
+| # | Core API (5.8.0) | Current bridge | Planned surface |
+| --- | --- | --- | --- |
+| G1 | `FreeTextAnnotation` (`annotation_type.rs:11-77`): rect, text→/Contents, /DA font+size+color, /Q 0..2; public `rich_text`/`default_style` | FFI/managed absent | `AddFreeText` typed spec (rect, text, font name, size, rgb color, alignment, optional rich_text/default_style) |
+| G2 | `InkAnnotation` (`:411-448`): `add_stroke` ×N → /InkList, tight bbox; width via /BS | creation absent (only incremental editor) | `AddInk` (strokes, color, width) |
+| G3 | `PolygonAnnotation` / `PolylineAnnotation` (`polygon.rs`, incl. #795 public `PolylineLineEndingStyle`, `PolygonBorderStyle(Type)`, opacity): Result-validated geometry | absent, option types unbound | `AddPolygon`/`AddPolyline` (vertices, colors, width, border style, opacity; polyline: start/end endings) |
+| G4 | `FileAttachmentAnnotation` (`:617-693`, #774): /FS filespec + /EF indirect EmbeddedFile stream, MIME name escaping, icon | absent | `AddFileAttachment` (rect, filename, base64 payload, mime, icon) |
+| G5 | `PopupAnnotation` (`popup.rs`): rect, /Parent ObjectId, open, contents, color, NoZoom/NoRotate | absent | `AddPopup` (explicit parent object id; documented ceiling: ids are writer-assigned) |
+| G6 | `MarkupAnnotation::new(type, rect, QuadPoints)` + `squiggly` (`markup.rs:102-142`): author/subject/contents/color | rect-only highlight/underline/strikeout | quad-based markup export incl. Squiggly and multi-quad |
+| G7 | `LineAnnotation::with_endings/interior` (`:141-173`) | `AddAnnotationLine` exposes no endings/interior | line spec variant with 10-variant endings + interior color |
+| G8 | `SquareAnnotation`/`CircleAnnotation` `with_cloudy_border` + base `BorderStyle` (`annotation.rs:153`) | colors only | common options in the DTO (border width/dash/style, cloudy, contents/subject/name/flags/color) |
+
+Declared NOT supported (recorded so acceptance does not overclaim): `Caret,
+Sound, Movie, Screen, PrinterMark, TrapNet, Watermark` are enum-only in core
+(no functional constructor); `/Redact` is not an `AnnotationType` variant at
+all; non-widget annotations get no `/AP` generation (viewer-rendered); the
+link GoTo export remains a Named placeholder (true GoTo needs writer-assigned
+page ids); popup back-link `/Popup` on the parent is not created by core.
+Embedded actions and attachment content are stored only — never executed or
+rendered — and no creation path runs JS or launches files.
+
+Explicit boundary deviations from the inventories, recorded for closure:
+`annotations/geometric.rs` duplicates are private/unreachable (bind only
+`annotation_type.rs`/`polygon.rs`); `AnnotationManager` is exported but
+consumed by no writer path (do not bind); `PopupAnnotation::to_annotation`
+takes `&self` and returns `Result` (siblings consume `self`).
 
 Explicit product rule from the issue, carried forward: embedded actions and
 attachment content are stored, never executed or rendered by the bridge.
