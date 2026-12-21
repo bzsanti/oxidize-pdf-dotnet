@@ -1,4 +1,5 @@
 using System.Text;
+using OxidizePdf.NET;
 
 namespace OxidizePdf.NET.Tests.TestHelpers;
 
@@ -281,6 +282,27 @@ public static class PdfTestFixtures
         pdf.AppendLine("%%EOF");
 
         return Encoding.ASCII.GetBytes(pdf.ToString());
+    }
+
+    /// <summary>
+    /// Builds a serialized AcroForm template PDF: one A4 page, forms enabled,
+    /// fields added by <paramref name="configure"/> through the managed writer
+    /// (optionally encrypted before save). Shared home for fill-path fixtures;
+    /// hand-serialized external forms live with their consumers.
+    /// </summary>
+    public static byte[] ManagedFormTemplate(
+        Action<PdfDocument, PdfPage> configure,
+        bool encrypt = false)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        using var doc = new PdfDocument();
+        doc.EnableForms();
+        using var page = PdfPage.A4();
+        configure(doc, page);
+        doc.AddPage(page);
+        if (encrypt)
+            doc.Encrypt("user", "owner");
+        return doc.SaveToBytes();
     }
 
     /// <summary>

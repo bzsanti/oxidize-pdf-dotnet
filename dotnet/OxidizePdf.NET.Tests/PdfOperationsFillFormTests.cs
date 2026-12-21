@@ -107,7 +107,7 @@ public class PdfOperationsFillFormTests
     }
 
     [Fact]
-    public async Task FillFormFields_UnknownField_ThrowsPdfExtractionException()
+    public async Task FillFormFields_UnknownField_ThrowsPdfFormFillException()
     {
         var template = BuildTemplate("full_name");
 

@@ -2,27 +2,31 @@ namespace OxidizePdf.NET;
 
 /// <summary>
 /// Classified failure kinds of an existing-document form fill
-/// (<see cref="PdfOperations.FillFormFieldsAsync"/>), mirroring the native
-/// error codes of <c>oxidize_fill_existing_form_json</c> (#92).
+/// (<see cref="PdfOperations.FillFormFieldsAsync"/>), translated from the
+/// native error codes of <c>oxidize_fill_existing_form_json</c> (#92).
+/// The code-to-kind mapping at the call boundary is the contract; the
+/// members carry no wire values on purpose.
 /// </summary>
 public enum PdfFormFillErrorKind
 {
-    /// <summary>The base PDF could not be parsed or its structure is invalid.</summary>
-    DocumentFailure = 3,
-    /// <summary>The native layer reported an encryption-level failure.</summary>
-    Encryption = 7,
+    /// <summary>
+    /// Unclassified native failure — for this operation, typically a base PDF
+    /// that could not be parsed or whose policy/field structure is invalid.
+    /// </summary>
+    DocumentFailure,
     /// <summary>
     /// Certification (DocMDP), field-lock (FieldMDP), read-only flags or an
     /// encrypted base document forbid the fill.
     /// </summary>
-    PermissionDenied = 8,
+    PermissionDenied,
     /// <summary>
     /// The request itself is unusable: unknown field name, or a value the
     /// appearance font cannot encode.
     /// </summary>
-    InvalidInput = 9,
-    /// <summary>A Rust panic was caught at the FFI boundary.</summary>
-    NativeFailure = 10,
+    InvalidInput,
+    /// <summary>A native failure that is not a document or request problem
+    /// (caught Rust panic, or a capability absent from the native build).</summary>
+    NativeFailure,
 }
 
 /// <summary>

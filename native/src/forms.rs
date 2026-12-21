@@ -440,9 +440,13 @@ struct FieldFillJson {
 ///   `oxidize_free_bytes`.
 ///
 /// # Returns
-/// `Success`; or `NullPointer`, `InvalidUtf8`, `InvalidArgument` (bad JSON or
-/// empty field list), `PdfParseError` (`pdf_len == 0`, parse failure, or an
-/// unknown field name). `*out_bytes` is null on any error.
+/// `Success`; or `NullPointer`, `InvalidUtf8`, `Panic`,
+/// `InvalidArgument` (bad JSON, empty field list, unknown field name, or a
+/// value the appearance font cannot encode),
+/// `PermissionError` (DocMDP certification, FieldMDP field lock, effective
+/// read-only `/Ff` including inherited flags, or an encrypted base), or
+/// `PdfParseError` (`pdf_len == 0`, parse failure, malformed policy or field
+/// structure). `*out_bytes` is null on any error.
 ///
 /// # Safety
 /// - `pdf_bytes` must point to `pdf_len` readable bytes.
@@ -504,10 +508,15 @@ pub unsafe extern "C" fn oxidize_fill_existing_form_json(
                 set_last_error(format!("Failed to fill form fields: {e}"));
                 // #92: the core distinguishes policy rejections (DocMDP,
                 // FieldMDP, read-only /Ff including inherited flags, encrypted
-                // bases) from request-level failures (unknown field, values the
+                // bases — all surfaced as `PermissionDenied` by core 5.8.0)
+                // from request-level failures (unknown field, values the
                 // appearance font cannot encode) and from structural parse
-                // errors. Mirror that distinction at the boundary; precedent:
-                // `tagged_existing.rs` and `generation.rs`.
+                // errors. Precedent for the permission fold:
+                // `tagged_existing.rs` and `generation.rs`; the
+                // `EncryptionError` arm is forward-defense for core versions
+                // that report encryption at that variant. Unlike
+                // `tagged_existing.rs`, `EncodingError` here is a caller-value
+                // problem (request-level), not serialization.
                 return match e {
                     oxidize_pdf::PdfError::PermissionDenied(_)
                     | oxidize_pdf::PdfError::EncryptionError(_) => ErrorCode::PermissionError,
@@ -1012,7 +1021,9 @@ mod tests {
 
     /// Independently written (not writer-generated) single-field PDF. The
     /// field `name` is read-only when `read_only`, and the document carries
-    /// `/Perms /DocMDP` (P=1) when `certified`.
+    /// `/Perms /DocMDP` (P=1) when `certified`. Mirrors `template_with_policy`
+    /// in `tests/incremental_form_core_contract.rs` — keep the two in sync:
+    /// they are the same fixture asserted at the direct-core and FFI layers.
     fn existing_pdf(read_only: bool, certified: bool) -> Vec<u8> {
         let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>".to_string(),
@@ -1087,9 +1098,12 @@ mod tests {
                 crate::oxidize_free_string(err);
                 s
             };
+            // Last-error pass-through contract: the message carries the
+            // native prefix and names the field; the rejection class is
+            // pinned by the error code, not by core prose.
             assert!(
-                msg.contains("read-only"),
-                "error must name the cause: {msg}"
+                msg.contains("Failed to fill form fields:") && msg.contains("name"),
+                "last error must carry the native prefix and the field name: {msg}"
             );
         }
     }

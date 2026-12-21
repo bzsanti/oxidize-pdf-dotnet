@@ -1153,10 +1153,10 @@
     "Jbig2DecodeTests.ZeroResultBudgetIsRejectedBeforeNativeCall",
     "Jbig2DecodeTests.NullInputsAreRejected",
     "PdfOperationsFillFormPolicyTests.FillFormFields_DocMdpP1_RejectsTypedWithoutOutput",
-    "PdfOperationsFillFormPolicyTests.FillFormFields_FieldMdpIncludeLocksListedField",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_FieldMdpIncludeLocksOnlyListedField",
     "PdfOperationsFillFormPolicyTests.FillFormFields_InheritedReadOnlyFlag_RejectsTyped",
     "PdfOperationsFillFormPolicyTests.FillFormFields_EncryptedBase_RejectsTyped",
-    "PdfOperationsFillFormPolicyTests.FillFormFields_UnknownField_HasInvalidInputKind",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_DocMdpP2_AllowsFormFill",
     "PdfOperationsFillFormPolicyTests.FillFormFields_ValueUnencodableForAppearance_HasInvalidInputKind",
     "PdfOperationsFillFormPolicyTests.FillFormFields_BatchMixesValidAndUnknown_FailsClosedWithoutPartialOutput",
     "PdfOperationsFillFormPolicyTests.FillFormFields_Checkbox_SelectsAndClearsExportState",
@@ -1164,6 +1164,7 @@
     "PdfOperationsFillFormPolicyTests.FillFormFields_ComboBox_StoresValueWithoutOptMembershipValidation",
     "PdfOperationsFillFormPolicyTests.FillFormFields_ExternalForm_PreservesPrefixAndChainsIncrement",
     "PdfOperationsFillFormPolicyTests.FillFormFields_ExternalForm_RegeneratesTextAppearance",
-    "PdfOperationsFillFormPolicyTests.FillFormFields_TextFieldBeyondMaxLen_StoresValueWithoutEnforcement"
+    "PdfOperationsFillFormPolicyTests.FillFormFields_TextFieldBeyondMaxLen_StoresValueWithoutEnforcement",
+    "PdfOperationsFillFormPolicyTests.FillFormFields_ListBox_StoresDeclaredOptionValue"
   ]
 }

@@ -404,6 +404,13 @@ public static partial class PdfOperations
     /// field, value not encodable for the synthesized appearance) and document failures.
     /// A rejected fill never returns partial bytes.
     /// </exception>
+    /// <remarks>
+    /// Multi-field batches: the appended incremental update (and thus the exact
+    /// output bytes and trailer <c>/ID</c> second element) depends on the
+    /// enumeration order of <paramref name="fields"/>. The filled document's
+    /// observable field values do not. Do not fixation output bytes across
+    /// differently ordered equivalent batches.
+    /// </remarks>
     public static Task<byte[]> FillFormFieldsAsync(
         byte[] pdfBytes,
         IReadOnlyDictionary<string, string> fields,
@@ -1019,9 +1026,14 @@ public static partial class PdfOperations
         if (errorCode == (int)NativeMethods.ErrorCode.Success)
             return;
 
+        throw new PdfExtractionException($"{message}: {NativeErrorDetail(errorCode)}");
+    }
+
+    /// <summary>Last-error text, falling back to the code name.</summary>
+    private static string NativeErrorDetail(int errorCode)
+    {
         var rustError = NativeMethods.GetLastError();
-        var detail = !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
-        throw new PdfExtractionException($"{message}: {detail}");
+        return !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
     }
 
     private static void ThrowIfFillError(int errorCode)
@@ -1029,21 +1041,20 @@ public static partial class PdfOperations
         if (errorCode == (int)NativeMethods.ErrorCode.Success)
             return;
 
-        var rustError = NativeMethods.GetLastError();
-        var detail = !string.IsNullOrEmpty(rustError) ? rustError : ((NativeMethods.ErrorCode)errorCode).ToString();
-
         // #92: classify native fill failures so certification (DocMDP),
         // field-lock (FieldMDP) and read-only rejections are distinguishable
-        // from request-level failures without parsing message text.
+        // from request-level failures without parsing message text. The native
+        // message already names the operation and field, so it is not
+        // re-prefixed here.
         var kind = errorCode switch
         {
             (int)NativeMethods.ErrorCode.PermissionError => PdfFormFillErrorKind.PermissionDenied,
-            (int)NativeMethods.ErrorCode.EncryptionError => PdfFormFillErrorKind.Encryption,
             (int)NativeMethods.ErrorCode.InvalidArgument => PdfFormFillErrorKind.InvalidInput,
             (int)NativeMethods.ErrorCode.Panic => PdfFormFillErrorKind.NativeFailure,
+            (int)NativeMethods.ErrorCode.UnsupportedFeature => PdfFormFillErrorKind.NativeFailure,
             _ => PdfFormFillErrorKind.DocumentFailure,
         };
-        throw new PdfFormFillException(kind, $"Failed to fill form fields on existing PDF: {detail}");
+        throw new PdfFormFillException(kind, NativeErrorDetail(errorCode));
     }
 
     // ── Private DTOs ──────────────────────────────────────────────────────────
