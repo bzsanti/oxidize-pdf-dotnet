@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Prepare 0.24.0 with Rust core 5.7.0. Publication pending validation.
+- Typed new-document annotation creation (#98): `PdfPage.AddFreeText`, `AddInk`,
+  `AddPolygon`, `AddPolyline`, `AddFileAttachment`, `AddPopup`, `AddMarkup`
+  (arbitrary quad points incl. Squiggly), `AddAnnotationLine` with line endings,
+  and `AddAnnotationShape` with cloudy borders, over the new
+  `oxidize_page_add_annotation_json` export. Attachment payloads embed as the
+  core #774 indirect EmbeddedFile filespec and are never executed; enum-only
+  core variants are not claimed as creation support.
 - Incremental form fill (#92): `oxidize_fill_existing_form_json` now returns
   `InvalidArgument` (9) for unknown field names and `PermissionError` (8) for
   DocMDP/FieldMDP/read-only/encrypted rejections; previously these surfaced as

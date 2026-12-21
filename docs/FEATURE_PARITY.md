@@ -2294,6 +2294,7 @@ Status values:
 | ANN-004 | Stamp annotations | yes | AddStamp (14 standard types) + AddCustomStamp |
 | ANN-005 | Geometric annotations (line, rect, circle) | yes | AddAnnotationLine, AddAnnotationRect, AddAnnotationCircle |
 | ANN-006 | Read annotations from existing PDFs | yes | GetAnnotationsAsync on PdfExtractor |
+| ANN-007 | Typed new-document annotation creation (#98) | yes | AddFreeText, AddInk, AddPolygon, AddPolyline, AddFileAttachment, AddPopup, AddMarkup (quads incl. Squiggly), AddAnnotationLine(endings), AddAnnotationShape(cloudy/border) |
 
 ## ERR — Error model
 
